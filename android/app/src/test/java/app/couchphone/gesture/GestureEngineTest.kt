@@ -141,6 +141,23 @@ class GestureEngineTest {
         assertEquals(y, out.y, 1f)
     }
 
+    @Test fun oneWrongPinchReadingDoesNotClick() {
+        wake()
+        for (i in 0 until 6) { show(Shape.PINCH, 66); show(Shape.POINT, 200) }   // two frames at a time: flicker, not a pinch
+        assertTrue(out.clicks.isEmpty())
+    }
+
+    @Test fun loweringTheHandAndPointingAgainCarriesOnFromThePointer() {
+        wake()
+        show(Shape.POINT, 500, x0 = 600f, x1 = 600f + 0.6f * size)
+        val x = out.x; val y = out.y
+        show(null, 1200)                                    // hand down
+        show(Shape.POINT, 500, x0 = 300f, y0 = 700f)        // up again somewhere else
+        assertEquals("no jump", x, out.x, 1f); assertEquals(y, out.y, 1f)
+        show(Shape.POINT, 500, x0 = 300f, x1 = 300f + 0.6f * size, y0 = 700f)
+        assertTrue(out.x > x + 50f)
+    }
+
     @Test fun pinchWithoutPointingFirstDoesNothing() {
         wave(1600)
         show(null, 600)

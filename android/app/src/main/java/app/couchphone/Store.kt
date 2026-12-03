@@ -20,6 +20,8 @@ object Store {
     fun putStr(key: String, v: String?) = prefs.edit().apply { if (v == null) remove(key) else putString(key, v) }.apply()
     fun bool(key: String, def: Boolean = false) = prefs.getBoolean(key, def)
     fun putBool(key: String, v: Boolean) = prefs.edit().putBoolean(key, v).apply()
+    /** Written before returning, for a note that must survive the app dying a moment later. */
+    fun putBoolNow(key: String, v: Boolean) { prefs.edit().putBoolean(key, v).commit() }
     fun int(key: String, def: Int) = prefs.getInt(key, def)
     fun putInt(key: String, v: Int) = prefs.edit().putInt(key, v).apply()
 

@@ -38,6 +38,9 @@ class Overlay(private val app: Context) {
     private var cursorHolder: FrameLayout? = null
     private var tx = 0f; private var ty = 0f       // where the arrow is going
     private var cx = 0f; private var cy = 0f       // where it is drawn now
+    private var vx = 0f; private var vy = 0f       // how fast it is going, pixels a second
+    private var seenAt = 0L
+    private var maxX = 10_000f; private var maxY = 10_000f
     private var lastFrame = 0L
     private var gliding = false
     private val glide = object : Choreographer.FrameCallback {
@@ -46,11 +49,15 @@ class Overlay(private val app: Context) {
             if (v == null || v.visibility != View.VISIBLE) { gliding = false; return }
             val dt = if (lastFrame == 0L) 0.016f else ((now - lastFrame) / 1e9f).coerceIn(0.001f, 0.1f)
             lastFrame = now
+            // Between two sightings of the hand the arrow carries on the way it was going, for at most
+            // a sighting and a half, so it is where the finger is now and not where it was.
+            val ahead = ((now / 1_000_000 - seenAt) / 1000f + LEAD_S).coerceIn(0f, AHEAD_MAX_S)
+            val gx = (tx + vx * ahead).coerceIn(0f, maxX); val gy = (ty + vy * ahead).coerceIn(0f, maxY)
             val k = 1f - exp(-dt / GLIDE_S)
-            cx += (tx - cx) * k; cy += (ty - cy) * k
-            if (abs(tx - cx) < 0.5f && abs(ty - cy) < 0.5f) { cx = tx; cy = ty }
+            cx += (gx - cx) * k; cy += (gy - cy) * k
             v.translationX = cx; v.translationY = cy
-            if (cx == tx && cy == ty) { gliding = false; lastFrame = 0L } else Choreographer.getInstance().postFrameCallback(this)
+            val still = vx == 0f && vy == 0f && abs(tx - cx) < 0.5f && abs(ty - cy) < 0.5f
+            if (still || now / 1_000_000 - seenAt > 400) { gliding = false; lastFrame = 0L } else Choreographer.getInstance().postFrameCallback(this)
         }
     }
     private var badge: Badge? = null
@@ -67,10 +74,20 @@ class Overlay(private val app: Context) {
             // No pointer: its window goes too, so nothing of ours lies over the picture.
             cursorHolder?.visibility = if (visible) View.VISIBLE else View.GONE
             // Appearing: start where it is, not gliding in from where it was last time.
-            if (visible) { cx = x; cy = y; v.translationX = x; v.translationY = y }
+            if (visible) { cx = x; cy = y; tx = x; ty = y; vx = 0f; vy = 0f; seenAt = 0L; v.translationX = x; v.translationY = y }
         }
         if (visible) {
+            val now = SystemClock.uptimeMillis()
+            val dt = (now - seenAt) / 1000f
+            if (seenAt != 0L && dt in 0.005f..0.25f && !pressed) {
+                // Smoothed, and nothing for a move too small to mean anything: a still finger gives a still arrow.
+                val nvx = (x - tx) / dt; val nvy = (y - ty) / dt
+                vx += 0.6f * (nvx - vx); vy += 0.6f * (nvy - vy)
+                if (abs(vx) < 40f && abs(vy) < 40f) { vx = 0f; vy = 0f }
+            } else { vx = 0f; vy = 0f }
+            seenAt = now
             tx = x; ty = y
+            cursorHolder?.let { if (it.width > 0) { maxX = it.width - 1f; maxY = it.height - 1f } }
             if (!gliding && (cx != tx || cy != ty)) { gliding = true; lastFrame = 0L; Choreographer.getInstance().postFrameCallback(glide) }
         }
     }
@@ -191,7 +208,10 @@ class Overlay(private val app: Context) {
         private const val BADGE_W_DP = 420
         private const val BADGE_H_DP = 46
         /** How quickly the arrow catches up with the finger, in seconds: short enough not to feel late. */
-        private const val GLIDE_S = 0.035f
+        private const val GLIDE_S = 0.03f
+        /** How far ahead of the last sighting the arrow is drawn, in seconds, and the most it ever runs ahead. */
+        private const val LEAD_S = 0.02f
+        private const val AHEAD_MAX_S = 0.09f
         val AMBER = Color.parseColor("#FFB52E")
         val RED = Color.parseColor("#E5484D")
         val GREY = Color.parseColor("#9A9A9A")

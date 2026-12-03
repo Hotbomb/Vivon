@@ -1,5 +1,6 @@
 package app.couchphone.gesture
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -90,6 +91,7 @@ class Search(private val uw: Int, private val uh: Int) {
     private var tracking = false
     private var tx = 0f; private var ty = 0f; private var ts = 0f
     private var misses = 0
+    private var held: Roi? = null   // the square being looked at, kept while the hand stays well inside it
 
     init {
         val short = min(uw, uh)
@@ -111,10 +113,15 @@ class Search(private val uw: Int, private val uh: Int) {
     fun next(): Roi {
         if (tracking) {
             val short = min(uw, uh).toFloat()
+            // The same square as long as the hand is near its middle and about the right size in it:
+            // the hand model can then follow the hand from picture to picture, which is less work.
+            val k = held
+            if (k != null && misses == 0 && abs(tx - (k.left + k.w / 2f)) <= k.w * KEEP && abs(ty - (k.top + k.h / 2f)) <= k.h * KEEP &&
+                k.w >= ts * FOLLOW * 0.75f && k.w <= ts * FOLLOW * 1.4f) return k
             val side = (ts * FOLLOW * (1f + 0.6f * misses)).coerceIn(short * 0.14f, short)
             val l = (tx - side / 2f).coerceIn(0f, uw - side)
             val t = (ty - side / 2f).coerceIn(0f, uh - side)
-            return Roi(l, t, side, side, -1)
+            return Roi(l, t, side, side, -1).also { held = it }
         }
         turn = !turn
         if (turn && hot >= 0) return tiles[hot]
@@ -132,7 +139,7 @@ class Search(private val uw: Int, private val uh: Int) {
     fun missed() {
         if (!tracking) return
         if (++misses > MAX_MISSES) {
-            tracking = false; misses = 0
+            tracking = false; misses = 0; held = null
             // Start looking again where the hand was.
             var best = -1; var bestD = Float.MAX_VALUE
             for (i in 1 until tiles.size) {
@@ -148,5 +155,6 @@ class Search(private val uw: Int, private val uh: Int) {
     companion object {
         const val FOLLOW = 6f       // the square around a followed hand, in palm lengths
         const val MAX_MISSES = 3
+        const val KEEP = 0.22f      // how far from the square's middle the hand may go before the square moves
     }
 }

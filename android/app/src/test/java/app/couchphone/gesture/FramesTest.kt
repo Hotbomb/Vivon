@@ -109,4 +109,16 @@ class FramesTest {
         assertEquals(7, s.tileCount)
         assertTrue((0 until 7).map { s.next() }.all { it.left + it.w <= 1080f && it.top + it.h <= 1920f })
     }
+
+    @Test fun followedSquareStaysPutWhileTheHandIsNearItsMiddle() {
+        val s = Search(1920, 1440)
+        val first = FakeHand.make(900f, 700f, 60f, FakeHand.Shape.POINT)
+        s.found(first, s.next())
+        val a = s.next()
+        s.found(FakeHand.make(930f, 690f, 60f, FakeHand.Shape.POINT), a)
+        assertTrue("the same square", s.next() === a)
+        s.found(FakeHand.make(1100f, 700f, 60f, FakeHand.Shape.POINT), a)   // well off to the side
+        val b = s.next()
+        assertTrue("a new square around the hand", b !== a && b.left > a.left)
+    }
 }

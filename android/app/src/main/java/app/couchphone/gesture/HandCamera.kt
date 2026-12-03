@@ -85,6 +85,10 @@ class HandCamera(private val ctx: Context, private val engine: GestureEngine) {
     fun stop() = h.post { running = false; runCatching { turn.disable() }; close(); state = "off" }
     /** After a setting changed (which camera): open again. */
     fun restart() = h.post { if (running) { close(); open() } }
+    /** The hand model's setting changed (graphics chip or processor): load it again. */
+    fun reload() = h.post { runCatching { tracker?.close() }; tracker = null; if (running) { close(); open() } }
+    /** How the hand model is doing, for the status line. */
+    val model: String get() = tracker?.let { "${it.using}, ${"%.0f".format(java.util.Locale.US, it.ms)} ms a look, ${it.followed}% only following" } ?: "not loaded"
 
     // ---------------------------------------------------------------- opening
 

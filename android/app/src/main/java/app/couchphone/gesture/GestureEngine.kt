@@ -87,6 +87,8 @@ class GestureEngine(private val out: GestureOut) {
     private var dragging = false
     private var pinchAx = 0f; private var pinchAy = 0f
     private var pinchT = 0L
+    private var lastApartT = -100_000L
+    private var lastFrameT = 0L
     private var lastTouchEnd = -100_000L
 
     // holds (open hand: pause, fist: lock)
@@ -122,7 +124,10 @@ class GestureEngine(private val out: GestureOut) {
             pinchLatch = r.pinched
             last = r
             val raw = if (r.upright) r.pose else Pose.OTHER
-            if (raw == lastRaw) { if (++rawCount >= STABLE_FRAMES) stable = raw } else { lastRaw = raw; rawCount = 1 }
+            // A pinch has to be seen a frame longer than the others: one wrong reading must not press.
+            if (raw == lastRaw) { if (++rawCount >= (if (raw == Pose.PINCH) PINCH_FRAMES else STABLE_FRAMES)) stable = raw } else { lastRaw = raw; rawCount = 1 }
+            // How far apart thumb and fingertip have just been: a pinch is fingers closing, not fingers that were never apart.
+            if (!r.pinched && r.pinch3 >= PINCH_FROM) lastApartT = t
             if (r.upright && stable != Pose.OTHER) lastIntent = t
         } else if (t - lastHandT > LOST_MS) {
             // Gone for longer than a blink: forget the shape. (A blink keeps it, so a drag survives.)
@@ -201,6 +206,8 @@ class GestureEngine(private val out: GestureOut) {
         if (!control) { following = false; return }
         if (px < 0f) { px = screenW / 2f; py = screenH / 2f }
         lastPointerT = t
+        val frameT = lastFrameT; lastFrameT = t
+        if (t - frameT > 300) following = false     // a gap: start again from where the finger is now
 
         // One third of the screen's width per palm length: about 30 cm of hand crosses the screen.
         val gain = screenW / 3f * speed / sRef
@@ -212,7 +219,12 @@ class GestureEngine(private val out: GestureOut) {
             bx = gx.filter(hand.cx, t, sRef); by = gy.filter(hand.cy, t, sRef)
         } else {
             val nx = fx.filter(hand.x(8), t, sRef); val ny = fy.filter(hand.y(8), t, sRef)
-            dx = (nx - ax) * gain; dy = (ny - ay) * gain
+            // A quick sweep goes further than a slow one of the same length, up to twice as far: the
+            // far side of the screen is in reach without running out of arm, and slow stays exact.
+            val dt = ((t - frameT).coerceIn(5L, 200L)) / 1000f
+            val v = sqrt((nx - ax) * (nx - ax) + (ny - ay) * (ny - ay)) / sRef / dt      // palm lengths a second
+            val boost = 1f + ((v - BOOST_FROM) / (BOOST_FULL - BOOST_FROM)).coerceIn(0f, 1f)
+            dx = (nx - ax) * gain * boost; dy = (ny - ay) * gain * boost
             ax = nx; ay = ny
             val mx = gx.filter(hand.cx, t, sRef); val my = gy.filter(hand.cy, t, sRef)
             hx = (mx - bx) * gain; hy = (my - by) * gain
@@ -220,17 +232,17 @@ class GestureEngine(private val out: GestureOut) {
         }
 
         if (!touching) {
-            val armed = t - lastPointT <= ARM_MS || t - lastTouchEnd <= ARM_MS
+            val armed = (t - lastPointT <= ARM_MS || t - lastTouchEnd <= ARM_MS) && t - lastApartT <= ARM_MS
             if (stable == Pose.PINCH && armed) {
                 touching = true; dragging = false; pinchAx = bx; pinchAy = by; pinchT = t
                 // Closing the fingers pulls the fingertip down: press where it pointed a moment before.
                 spots.lastOrNull { t - it.t >= PINCH_REWIND_MS }?.let { px = it.x; py = it.y }
             } else if (stable != Pose.PINCH) {
                 if (stable == Pose.POINT) lastPointT = t
-                // Fingers closing for a pinch: hold the pointer still so the press lands where it was aimed.
-                if (r.pinch2 >= Poses.PINCH_OFF_2D) move(dx, dy)
-                spots.addLast(Spot(t, px, py))
-                while (spots.size > 1 && t - spots.first().t > 600) spots.removeFirst()
+                move(dx, dy)
+                // Not while the fingers are closing: the press goes where the pointer was before that.
+                if (!r.pinched) spots.addLast(Spot(t, px, py))
+                while (spots.size > 1 && t - spots.first().t > 900) spots.removeFirst()
             }
         } else if (stable != Pose.PINCH) {
             val wasDrag = dragging
@@ -358,8 +370,12 @@ class GestureEngine(private val out: GestureOut) {
         const val POINTER_HIDE_MS = 4000L
         const val ARM_MS = 700L           // a pinch presses only this soon after pointing
         const val DRAG_START = 0.25f      // palm lengths the hand must move for a pinch to become a scroll
-        const val PINCH_REWIND_MS = 180L  // a pinch presses where the pointer was this long before
-        const val LOOSE_INDEX = 0.75f     // how straight the index finger must stay to keep the pointer following
+        const val PINCH_REWIND_MS = 280L  // a pinch presses where the pointer was this long before
+        const val PINCH_FRAMES = 3        // a pinch counts once seen this many frames running
+        const val PINCH_FROM = 0.55f      // thumb and fingertip must have been this far apart (palm lengths) just before
+        const val BOOST_FROM = 1.2f       // palm lengths a second where a sweep starts to go further...
+        const val BOOST_FULL = 4.5f       // ...and where it goes twice as far
+        const val LOOSE_INDEX = 0.6f     // how straight the index finger must stay to keep the pointer following
         const val WAVE_STROKE = 0.6f      // palm lengths per stroke of a wave
         const val WAVE_MS = 2500L
         const val WAVE_GAP_MS = 700L

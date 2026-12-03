@@ -74,6 +74,12 @@ object Gestures : GestureOut {
     /** Which camera, or the picture's turn, changed. */
     fun restartCamera() { camera?.restart() }
 
+    /** The hand model on the graphics chip (faster where it works) or the processor. Choosing clears an earlier failure. */
+    fun setGpu(v: Boolean) {
+        Store.putBoolNow("gest_gpu", v); Store.putBoolNow("gest_gpu_bad", false); Store.putBoolNow("gest_gpu_trying", false)
+        camera?.reload()
+    }
+
     /** The camera check screen: [listener] gets small pictures with the hand drawn on. Null when it closes. */
     fun check(listener: ((Preview) -> Unit)?) { camera?.onPreview = listener; apply() }
 
@@ -104,7 +110,8 @@ object Gestures : GestureOut {
 
     fun status(): Map<String, Any?> = mapOf(
         "on" to on, "allowed" to allowed, "camera" to (camera?.state ?: "off"), "fps" to (camera?.fps ?: 0),
-        "picture" to camera?.size?.let { "${it.width}x${it.height}" },
+        "picture" to camera?.size?.let { "${it.width}x${it.height}" }, "model" to (camera?.model ?: ""),
+        "gpu" to Store.bool("gest_gpu", true), "gpu_failed" to Store.bool("gest_gpu_bad", false),
         "mode" to engine.mode.name.lowercase(), "shape" to engine.stable.name.lowercase(),
         "speed" to Store.int("gest_speed", 100), "swipe" to Store.bool("gest_swipe", true), "palm" to Store.bool("gest_palm", true),
         "fist" to Store.bool("gest_fist", true), "back_camera" to Store.bool("gest_back_camera", false), "turn" to Store.int("gest_rot", 0),
@@ -116,7 +123,7 @@ object Gestures : GestureOut {
         if (!on) return "Hand gestures: off."
         val cam = camera?.state ?: "off"
         if (cam != "on") return "Hand gestures: on. Camera: $cam"
-        val looks = " The camera sees ${camera?.fps ?: 0} pictures a second."
+        val looks = " The camera sees ${camera?.fps ?: 0} pictures a second (hand model: ${camera?.model})."
         val what = when (engine.mode) { Mode.AWAKE -> "awake"; Mode.LOCKED -> "locked (hold a fist for a second to unlock)"; Mode.ASLEEP -> "asleep (wave to wake)" }
         return "Hand gestures: on, $what.$looks" + ((overlay?.error ?: inputError)?.let { "\n$it" } ?: "")
     }

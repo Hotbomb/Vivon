@@ -78,8 +78,8 @@ object Poses {
     const val NOT_STRAIGHT = 0.82f  // the other fingers must be below this for a pointing hand
     const val CURLED = 0.70f        // a finger below this is curled into the palm
     const val PINCH_INDEX = 0.55f   // the index finger bends for a pinch, but not this far: below it is a fist
-    const val PINCH_ON_2D = 0.30f   // fingertips this close (in palm lengths) start a pinch...
-    const val PINCH_ON_3D = 0.42f   // ...when the hand model agrees
+    const val PINCH_ON_2D = 0.26f   // fingertips this close (in palm lengths) start a pinch...
+    const val PINCH_ON_3D = 0.36f   // ...when the hand model agrees
     const val PINCH_OFF_2D = 0.48f  // and this far apart ends it (either one)
     const val PINCH_OFF_3D = 0.65f
     const val UPRIGHT = 0.5f        // cos(60 degrees): the hand may lean up to 60 degrees either way
