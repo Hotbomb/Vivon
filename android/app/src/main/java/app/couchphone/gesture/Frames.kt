@@ -158,3 +158,33 @@ class Search(private val uw: Int, private val uh: Int) {
         const val KEEP = 0.22f      // how far from the square's middle the hand may go before the square moves
     }
 }
+
+/**
+ * One person at a time. Whoever unlocks the hand remote owns it until it locks again: a hand that
+ * turns up somewhere that person could not reach, or is a very different size (someone nearer or
+ * further away), is ignored. The owner may lower the hand and raise it again, or use the other one.
+ */
+class Owner {
+    private var has = false
+    private var x = 0f; private var y = 0f; private var size = 1f
+
+    /** Call for every hand seen. [awake] false: nobody owns the remote, any hand may try to unlock it. */
+    fun accepts(h: Hand, awake: Boolean): Boolean {
+        if (awake && has) {
+            val dx = h.cx - x; val dy = h.cy - y
+            val far = dx * dx + dy * dy > REACH * size * REACH * size
+            val ratio = h.size / size
+            if (far || ratio < SMALLER || ratio > BIGGER) return false
+        }
+        has = true; x = h.cx; y = h.cy
+        // The size follows slowly, so leaning forward or back is still the same person.
+        size = if (awake) size + 0.1f * (h.size - size) else h.size
+        return true
+    }
+
+    companion object {
+        const val REACH = 9f        // palm lengths from where the hand last was: about an arm's reach
+        const val SMALLER = 0.55f
+        const val BIGGER = 1.8f
+    }
+}

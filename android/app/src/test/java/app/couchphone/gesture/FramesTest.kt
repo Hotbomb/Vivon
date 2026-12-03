@@ -121,4 +121,17 @@ class FramesTest {
         val b = s.next()
         assertTrue("a new square around the hand", b !== a && b.left > a.left)
     }
+
+    @Test fun onlyThePersonWhoUnlockedIsFollowed() {
+        val o = Owner()
+        fun hand(x: Float, y: Float, size: Float) = FakeHand.make(x, y, size, FakeHand.Shape.POINT)
+        assertTrue("locked: anyone may try", o.accepts(hand(400f, 700f, 50f), false))
+        assertTrue(o.accepts(hand(1500f, 700f, 80f), false))                 // this one unlocks
+        assertTrue("the same hand moving", o.accepts(hand(1600f, 600f, 82f), true))
+        assertFalse("someone across the room", o.accepts(hand(400f, 700f, 80f), true))
+        assertFalse("someone much nearer the camera", o.accepts(hand(1600f, 650f, 170f), true))
+        assertTrue("hand lowered and raised again nearby", o.accepts(hand(1300f, 900f, 78f), true))
+        assertTrue("locked again: the other person can take over", o.accepts(hand(400f, 700f, 50f), false))
+        assertTrue(o.accepts(hand(420f, 690f, 50f), true))
+    }
 }

@@ -114,7 +114,7 @@ object Gestures : GestureOut {
         "gpu" to Store.bool("gest_gpu", true), "gpu_failed" to Store.bool("gest_gpu_bad", false),
         "mode" to engine.mode.name.lowercase(), "shape" to engine.stable.name.lowercase(),
         "speed" to Store.int("gest_speed", 100), "swipe" to Store.bool("gest_swipe", true), "palm" to Store.bool("gest_palm", true),
-        "fist" to Store.bool("gest_fist", true), "back_camera" to Store.bool("gest_back_camera", false), "turn" to Store.int("gest_rot", 0),
+        "fist" to Store.bool("gest_fist", true), "back_camera" to Store.bool("gest_back_camera", true), "turn" to Store.int("gest_rot", 0),
         "display" to displayId, "screen" to "${engine.screenW}x${engine.screenH}",
         "error" to (overlay?.error ?: inputError))
 

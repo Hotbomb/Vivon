@@ -57,6 +57,7 @@ class HandCamera(private val ctx: Context, private val engine: GestureEngine) {
     private var reader: ImageReader? = null
     private var tracker: HandTracker? = null
     private var search: Search? = null
+    private val owner = Owner()
     private var searchW = 0; private var searchH = 0
     private val yuv = Yuv()
     private var cutOut = IntArray(0)
@@ -101,7 +102,7 @@ class HandCamera(private val ctx: Context, private val engine: GestureEngine) {
         }
         try {
             if (tracker == null) tracker = HandTracker(ctx)
-            val wantFront = !Store.bool("gest_back_camera", false)
+            val wantFront = !Store.bool("gest_back_camera", true)
             val want = if (wantFront) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
             val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == want }
                 ?: cm.cameraIdList.firstOrNull() ?: throw IllegalStateException("this phone has no camera")
@@ -242,7 +243,8 @@ class HandCamera(private val ctx: Context, private val engine: GestureEngine) {
         val ow = max(32, (roi.w * scale).toInt()); val oh = max(32, (roi.h * scale).toInt())
         if (cutOut.size < ow * oh) cutOut = IntArray(ow * oh)
         Frames.cut(yuv, rot, roi.left, roi.top, roi.w, roi.h, cutOut, ow, oh)
-        val hand = t.find(cutOut, ow, oh, roi)
+        // Someone else's hand while the remote is in use is as good as no hand.
+        val hand = t.find(cutOut, ow, oh, roi)?.takeIf { owner.accepts(it, engine.mode == Mode.AWAKE) }
         if (hand != null) s.found(hand, roi) else s.missed()
         engine.frame(now, hand)
         if (state != "on") state = "on"

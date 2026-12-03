@@ -55,7 +55,7 @@ class CameraCheckActivity : Activity() {
             Store.putInt("gest_rot", (Store.int("gest_rot", 0) + 90) % 360)
         })
         row.addView(button(cameraLabel()) {
-            Store.putBool("gest_back_camera", !Store.bool("gest_back_camera", false))
+            Store.putBool("gest_back_camera", !Store.bool("gest_back_camera", true))
             it.text = cameraLabel()
             Gestures.restartCamera()
         })
@@ -64,7 +64,7 @@ class CameraCheckActivity : Activity() {
         setContentView(col)
     }
 
-    private fun cameraLabel() = if (Store.bool("gest_back_camera", false)) "Camera: back" else "Camera: front"
+    private fun cameraLabel() = if (Store.bool("gest_back_camera", true)) "Camera: back" else "Camera: front"
 
     override fun onResume() {
         super.onResume()

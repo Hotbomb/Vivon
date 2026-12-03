@@ -158,13 +158,13 @@ Left alone for 20 seconds it locks itself, so nothing happens by accident while 
 remote. A small badge says so for a few seconds, and again whenever you hold a hand up.
 
 **Where to put the phone:** on a stand right under or beside the TV, upright or on its side, the
-**front camera facing the couch**, about chest to head height, 1.5 to 3 metres from you. Keep some
+**back camera facing the couch**, about chest to head height, 1.5 to 3 metres from you. Keep some
 light on in the room, and no bright window or lamp behind you. Keep the charger in: the camera
 uses power. Hold your hand up beside your shoulder with the fingers pointing up.
 
 **Camera check** (on the Couch Phone screen) shows what the camera sees with your hand drawn on
 it, the shape it reads, and how big your hand is in the picture. If the picture is sideways or
-upside down, tap **Turn the picture**. To use the back camera instead, tap **Camera**.
+upside down, tap **Turn the picture**. To use the front camera instead, tap **Camera**. Only one person is followed at a time: whoever unlocked the hand remote, until it locks again.
 
 The pictures are worked on inside the phone, never sent anywhere and never kept. The hand model is
 Google's MediaPipe Hand Landmarker.
