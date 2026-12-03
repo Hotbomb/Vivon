@@ -14,38 +14,63 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import kotlin.math.abs
+import kotlin.math.exp
 
 /**
  * What the gestures draw on the TV, over whatever app is open: the pointer, and a small badge in
  * the top right corner that says what the remote is doing.
  *
- * Both are tiny windows that touches pass through. The pointer's window starts just below and to
- * the right of the pointer's tip, so the spot being pressed is never under it: Android 12 and
- * newer refuse a press that goes through another app's window.
+ * Both are windows that presses pass through. The pointer's window covers the screen and the arrow
+ * slides inside it, redrawn on every screen refresh: the camera sees the hand 15 to 30 times a
+ * second, and the arrow glides between those sightings instead of jumping.
  */
 class Overlay(private val app: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var displayId = -1
     private var wm: WindowManager? = null
     private var cursor: Cursor? = null
-    private var cursorLp: WindowManager.LayoutParams? = null
+    private var cursorHolder: FrameLayout? = null
+    private var tx = 0f; private var ty = 0f       // where the arrow is going
+    private var cx = 0f; private var cy = 0f       // where it is drawn now
+    private var lastFrame = 0L
+    private var gliding = false
+    private val glide = object : Choreographer.FrameCallback {
+        override fun doFrame(now: Long) {
+            val v = cursor
+            if (v == null || v.visibility != View.VISIBLE) { gliding = false; return }
+            val dt = if (lastFrame == 0L) 0.016f else ((now - lastFrame) / 1e9f).coerceIn(0.001f, 0.1f)
+            lastFrame = now
+            val k = 1f - exp(-dt / GLIDE_S)
+            cx += (tx - cx) * k; cy += (ty - cy) * k
+            if (abs(tx - cx) < 0.5f && abs(ty - cy) < 0.5f) { cx = tx; cy = ty }
+            v.translationX = cx; v.translationY = cy
+            if (cx == tx && cy == ty) { gliding = false; lastFrame = 0L } else Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
     private var badge: Badge? = null
     @Volatile var error: String? = null; private set
     private var failedAt = 0L
 
     fun pointer(display: Int, x: Float, y: Float, visible: Boolean, pressed: Boolean) = main.post {
         if (!ready(display)) return@post
-        val v = cursor ?: return@post; val lp = cursorLp ?: return@post
-        if (visible) {
-            lp.x = x.toInt() + TIP; lp.y = y.toInt() + TIP
-            runCatching { wm?.updateViewLayout(v, lp) }
-        }
+        val v = cursor ?: return@post
         if (v.down != pressed) { v.down = pressed; v.invalidate() }
         val want = if (visible) View.VISIBLE else View.INVISIBLE
-        if (v.visibility != want) v.visibility = want
+        if (v.visibility != want) {
+            v.visibility = want
+            // Appearing: start where it is, not gliding in from where it was last time.
+            if (visible) { cx = x; cy = y; v.translationX = x; v.translationY = y }
+        }
+        if (visible) {
+            tx = x; ty = y
+            if (!gliding && (cx != tx || cy != ty)) { gliding = true; lastFrame = 0L; Choreographer.getInstance().postFrameCallback(glide) }
+        }
     }
 
     /** [text] null hides the badge. [progress] above 0 draws a bar filling up under the words. */
@@ -62,9 +87,9 @@ class Overlay(private val app: Context) {
 
     private fun drop() {
         val w = wm
-        cursor?.let { runCatching { w?.removeViewImmediate(it) } }
+        cursorHolder?.let { runCatching { w?.removeViewImmediate(it) } }
         badge?.let { runCatching { w?.removeViewImmediate(it) } }
-        cursor = null; badge = null; cursorLp = null; wm = null; displayId = -1
+        cursor = null; cursorHolder = null; badge = null; wm = null; displayId = -1
     }
 
     /** Puts both windows on [display], moving them when the TV's display changes. Main thread only. */
@@ -82,8 +107,9 @@ class Overlay(private val app: Context) {
 
             val cv = Cursor(c, dp).apply { visibility = View.INVISIBLE }
             val cs = (CURSOR_DP * dp).toInt()
-            val clp = params(cs, cs).apply { gravity = Gravity.TOP or Gravity.START; title = "Couch Phone pointer" }
-            w.addView(cv, clp)
+            val holder = FrameLayout(c).apply { clipChildren = false; addView(cv, FrameLayout.LayoutParams(cs, cs)) }
+            val clp = params(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT).apply { gravity = Gravity.TOP or Gravity.START; title = "Couch Phone pointer" }
+            w.addView(holder, clp)
 
             val bv = Badge(c, dp).apply { visibility = View.INVISIBLE }
             val blp = params((BADGE_W_DP * dp).toInt(), (BADGE_H_DP * dp).toInt()).apply {
@@ -91,7 +117,7 @@ class Overlay(private val app: Context) {
             }
             w.addView(bv, blp)
 
-            wm = w; cursor = cv; cursorLp = clp; badge = bv; displayId = display; error = null; failedAt = 0L
+            wm = w; cursor = cv; cursorHolder = holder; badge = bv; displayId = display; error = null; failedAt = 0L
             true
         } catch (e: Throwable) {
             Log.w("couchphone.overlay", "overlay on display $display", e)
@@ -162,8 +188,8 @@ class Overlay(private val app: Context) {
         private const val CURSOR_DP = 40
         private const val BADGE_W_DP = 420
         private const val BADGE_H_DP = 46
-        /** The pointer's window starts this many pixels past the spot it points at. */
-        private const val TIP = 2
+        /** How quickly the arrow catches up with the finger, in seconds: short enough not to feel late. */
+        private const val GLIDE_S = 0.035f
         val AMBER = Color.parseColor("#FFB52E")
         val RED = Color.parseColor("#E5484D")
         val GREY = Color.parseColor("#9A9A9A")

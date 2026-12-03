@@ -276,7 +276,7 @@ class HandCamera(private val ctx: Context, private val engine: GestureEngine) {
     companion object {
         private const val TAG = "couchphone.camera"
         /** The hand model's picture is never bigger than this on its long side. */
-        private const val MAX_SIDE = 320f
+        private const val MAX_SIDE = 256f
         private val BONES = arrayOf(
             intArrayOf(0, 1), intArrayOf(1, 2), intArrayOf(2, 3), intArrayOf(3, 4),
             intArrayOf(0, 5), intArrayOf(5, 6), intArrayOf(6, 7), intArrayOf(7, 8),

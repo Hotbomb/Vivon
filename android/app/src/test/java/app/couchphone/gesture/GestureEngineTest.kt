@@ -60,7 +60,7 @@ class GestureEngineTest {
         show(Shape.OPEN, 3000, x0 = 300f, x1 = 900f)        // one slow pass across: a stroke, not a wave
         show(Shape.OPEN, 600, x0 = 900f, x1 = 800f)
         assertEquals(Mode.ASLEEP, engine.mode)
-        assertTrue(out.keys.isEmpty() && out.touches.isEmpty())
+        assertTrue(out.keys.isEmpty() && out.clicks.isEmpty())
     }
 
     @Test fun hintsToWaveWhileAsleep() {
@@ -79,7 +79,7 @@ class GestureEngineTest {
         // One third of the screen per palm length (the filter lags a little, so allow a margin).
         assertEquals(engine.screenW / 3f, out.x - x0, 60f)
         assertEquals(0f, out.y - y0, 10f)
-        assertTrue(out.touches.isEmpty() && out.keys.isEmpty())
+        assertTrue(out.clicks.isEmpty() && out.keys.isEmpty())
     }
 
     @Test fun pointerSpeedSetting() {
@@ -98,35 +98,47 @@ class GestureEngineTest {
         assertEquals(0f, out.y, 0.01f)
     }
 
-    @Test fun pinchIsOneCleanTap() {
+    @Test fun pinchIsOneClickWhenLetGo() {
         wake()
+        val x = out.x; val y = out.y
         show(Shape.PINCH, 300)
         assertTrue(out.pressed)
+        assertTrue("nothing until the fingers open", out.clicks.isEmpty())
         show(Shape.POINT, 300)
         assertFalse(out.pressed)
-        assertEquals(listOf(GestureOut.DOWN, GestureOut.UP), out.touches.map { it.first })
-        assertEquals(out.touches[0].second, out.touches[1].second, 0f)
-        assertEquals(out.touches[0].third, out.touches[1].third, 0f)
+        assertEquals(1, out.clicks.size)
+        assertEquals("where the pointer was aimed", x, out.clicks[0].first, 1f)
+        assertEquals(y, out.clicks[0].second, 1f)
     }
 
-    @Test fun shakyPinchIsStillATap() {
+    @Test fun aLongHeldPinchIsStillOneClick() {
+        wake()
+        show(Shape.PINCH, 2500)
+        show(Shape.POINT, 300)
+        assertEquals(1, out.clicks.size)
+        assertTrue(out.scrolls.isEmpty())
+    }
+
+    @Test fun shakyPinchIsStillAClick() {
         wake()
         show(Shape.PINCH, 400, x0 = 600f, x1 = 600f + 0.1f * size)    // a centimetre of wobble
         show(Shape.POINT, 300, x0 = 600f + 0.1f * size)
-        assertEquals(listOf(GestureOut.DOWN, GestureOut.UP), out.touches.map { it.first })
+        assertEquals(1, out.clicks.size)
+        assertTrue(out.scrolls.isEmpty())
     }
 
-    @Test fun pinchAndMoveDrags() {
+    @Test fun pinchAndMoveScrollsAndDoesNotClick() {
         wake()
+        val x = out.x; val y = out.y
         show(Shape.PINCH, 200)
         show(Shape.PINCH, 600, y0 = 400f, y1 = 400f - 1.5f * size)     // hand up: the page is dragged up
         show(Shape.PINCH, 200, y0 = 400f - 1.5f * size)
         show(Shape.POINT, 300, y0 = 400f - 1.5f * size)
-        val kinds = out.touches.map { it.first }
-        assertEquals(GestureOut.DOWN, kinds.first())
-        assertEquals(GestureOut.UP, kinds.last())
-        assertTrue(kinds.count { it == GestureOut.MOVE } > 5)
-        assertTrue("dragged up", out.touches.last().third < out.touches.first().third - 200f)
+        assertTrue(out.clicks.isEmpty())
+        assertTrue(out.scrolls.size > 5)
+        assertTrue("dragged up", out.scrolls.sumOf { it.second.toDouble() } < -200.0)
+        assertEquals("the pointer stays put while scrolling", x, out.x, 1f)
+        assertEquals(y, out.y, 1f)
     }
 
     @Test fun pinchWithoutPointingFirstDoesNothing() {
@@ -134,17 +146,29 @@ class GestureEngineTest {
         show(null, 600)
         show(Shape.OPEN, 300)
         show(Shape.PINCH, 1500)
-        assertTrue(out.touches.isEmpty())
+        show(Shape.OPEN, 300)
+        assertTrue(out.clicks.isEmpty() && out.scrolls.isEmpty())
     }
 
-    @Test fun losingTheHandCancelsThePress() {
+    @Test fun losingTheHandMidPinchDoesNotClick() {
         wake()
         show(Shape.PINCH, 300)
         show(null, 200)                       // a blink: still pressed
-        assertEquals(listOf(GestureOut.DOWN), out.touches.map { it.first })
+        assertTrue(out.pressed)
         show(null, 500)
-        assertEquals(listOf(GestureOut.DOWN, GestureOut.CANCEL), out.touches.map { it.first })
         assertFalse(out.pressed)
+        assertTrue(out.clicks.isEmpty())
+    }
+
+    @Test fun pointerFollowsTheFingertipNotThePalm() {
+        wake()
+        val x = out.x
+        // The same wrist, but the hand is twice as near: only the fingertip is somewhere else.
+        val tipBefore = FakeHand.make(600f, 400f, size, Shape.POINT).y(8)
+        show(Shape.POINT, 600, y0 = 400f, y1 = 400f - size)
+        assertTrue(out.y < engine.screenH / 2f - 100f)
+        assertEquals(x, out.x, 2f)
+        assertTrue(tipBefore < 400f)
     }
 
     @Test fun swipeLeftIsBackOnce() {
@@ -192,13 +216,14 @@ class GestureEngineTest {
 
     @Test fun openHandHeldStillPausesOnce() {
         wake()
-        show(Shape.OPEN, 600)
+        show(Shape.OPEN, 1400)                 // long enough to start a swipe: not a pause yet
+        assertTrue(out.keys.isEmpty())
         assertEquals(Hint.HOLD_PAUSE, out.hint)
         assertTrue(out.progress > 0f)
         show(Shape.OPEN, 4000)
         assertEquals(listOf("play_pause"), out.keys)
         show(Shape.POINT, 400)                 // let go, then hold again: a second press
-        show(Shape.OPEN, 2000)
+        show(Shape.OPEN, 3000)
         assertEquals(listOf("play_pause", "play_pause"), out.keys)
     }
 
@@ -223,7 +248,7 @@ class GestureEngineTest {
         show(Shape.PINCH, 500)
         show(Shape.OPEN, 2000)
         assertEquals(Mode.LOCKED, engine.mode)
-        assertTrue(out.keys.isEmpty() && out.touches.isEmpty())
+        assertTrue(out.keys.isEmpty() && out.clicks.isEmpty())
         assertFalse(out.visible)
 
         // It does not time out either.

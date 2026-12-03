@@ -60,13 +60,15 @@ object FakeHand {
 
 /** Records what the engine asked for. */
 class Recorder : GestureOut {
-    val touches = ArrayList<Triple<Int, Float, Float>>()
+    val clicks = ArrayList<Pair<Float, Float>>()
+    val scrolls = ArrayList<Pair<Float, Float>>()
     val keys = ArrayList<String>()
     val said = ArrayList<String>()
     var x = -1f; var y = -1f; var visible = false; var pressed = false
     var mode = Mode.ASLEEP; var hint = Hint.NONE; var progress = 0f
     override fun pointer(x: Float, y: Float, visible: Boolean, pressed: Boolean) { this.x = x; this.y = y; this.visible = visible; this.pressed = pressed }
-    override fun touch(action: Int, x: Float, y: Float) { touches += Triple(action, x, y) }
+    override fun click(x: Float, y: Float) { clicks += x to y }
+    override fun scroll(x: Float, y: Float, dx: Float, dy: Float) { scrolls += dx to dy }
     override fun key(name: String) { keys += name }
     override fun say(text: String) { said += text }
     override fun state(mode: Mode, hint: Hint, progress: Float) { this.mode = mode; this.hint = hint; this.progress = progress }

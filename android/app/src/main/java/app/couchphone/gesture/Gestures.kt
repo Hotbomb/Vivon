@@ -36,6 +36,7 @@ object Gestures : GestureOut {
     @Volatile private var displayChecked = 0L
     @Volatile private var inputError: String? = null
     @Volatile private var pointing = false
+    private var hoverX = -1; private var hoverY = -1
     @Volatile private var mode = Mode.ASLEEP
     @Volatile private var hint = Hint.NONE
     @Volatile private var progress = 0f
@@ -114,8 +115,9 @@ object Gestures : GestureOut {
         if (!on) return "Hand gestures: off."
         val cam = camera?.state ?: "off"
         if (cam != "on") return "Hand gestures: on. Camera: $cam"
+        val looks = " The camera sees ${camera?.fps ?: 0} pictures a second."
         val what = when (engine.mode) { Mode.AWAKE -> "awake"; Mode.LOCKED -> "locked (hold a fist to unlock)"; Mode.ASLEEP -> "asleep (wave to wake)" }
-        return "Hand gestures: on, $what." + ((overlay?.error ?: inputError)?.let { "\n$it" } ?: "")
+        return "Hand gestures: on, $what.$looks" + ((overlay?.error ?: inputError)?.let { "\n$it" } ?: "")
     }
 
     // ---------------------------------------------------------------- what the engine asks for (camera thread)
@@ -127,12 +129,30 @@ object Gestures : GestureOut {
         if (visible && !pointing) runCatching { Cursor.handle(JSONObject().put("show", false)) }
         pointing = visible
         overlay?.pointer(displayId, x, y, visible, pressed)
+        // The app under the pointer hears a mouse moving, so tiles and buttons light up as it passes.
+        if (visible && !pressed && (x.toInt() != hoverX || y.toInt() != hoverY)) {
+            hoverX = x.toInt(); hoverY = y.toInt()
+            try { RootInput.mouseMove(displayId, x, y); inputError = null } catch (e: Exception) { inputError = e.message }
+        }
     }
 
-    override fun touch(action: Int, x: Float, y: Float) {
+    /** A left mouse click, the same kind the phone remote's pointer makes. */
+    override fun click(x: Float, y: Float) {
         if (!on) return
-        try { RootInput.touch(action, x, y, displayId); inputError = null }
-        catch (e: Exception) { inputError = e.message; Log.w(TAG, "touch: ${e.message}") }
+        val d = displayId
+        try {
+            RootInput.mouseMove(d, x, y)
+            RootInput.mouseButton(d, x, y, 1, true)
+            main.postDelayed({ runCatching { RootInput.mouseButton(d, x, y, 1, false) } }, 40)
+            inputError = null
+        } catch (e: Exception) { inputError = e.message; Log.w(TAG, "click: ${e.message}") }
+    }
+
+    /** Pinch and drag turns the mouse wheel, the way a finger drags a page: hand down, page down. */
+    override fun scroll(x: Float, y: Float, dx: Float, dy: Float) {
+        if (!on) return
+        try { RootInput.mouseWheel(displayId, x, y, dy / WHEEL_PX, -dx / WHEEL_PX); inputError = null }
+        catch (e: Exception) { inputError = e.message; Log.w(TAG, "scroll: ${e.message}") }
     }
 
     override fun key(name: String) {
@@ -172,4 +192,6 @@ object Gestures : GestureOut {
     }
 
     private const val SAY_MS = 1400L
+    /** Pointer pixels of drag per click of the wheel. */
+    private const val WHEEL_PX = 45f
 }

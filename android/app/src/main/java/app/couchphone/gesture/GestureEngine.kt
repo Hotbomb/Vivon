@@ -21,15 +21,15 @@ enum class Hint { NONE, WAVE, HOLD_PAUSE, HOLD_LOCK, HOLD_UNLOCK, LOCKED_HAND }
 interface GestureOut {
     /** The pointer on the TV, in screen pixels. */
     fun pointer(x: Float, y: Float, visible: Boolean, pressed: Boolean)
-    /** A finger on the TV's screen at the pointer: [DOWN], [MOVE], [UP] or [CANCEL]. */
-    fun touch(action: Int, x: Float, y: Float)
+    /** A press where the pointer is. */
+    fun click(x: Float, y: Float)
+    /** A pinch being dragged with the pointer at [x], [y]: the hand moved [dx], [dy] screen pixels since the last call. */
+    fun scroll(x: Float, y: Float, dx: Float, dy: Float)
     /** A remote key: "back" or "play_pause". */
     fun key(name: String)
     /** A word to flash on the TV: what was just understood. */
     fun say(text: String)
     fun state(mode: Mode, hint: Hint, progress: Float)
-
-    companion object { const val DOWN = 0; const val UP = 1; const val MOVE = 2; const val CANCEL = 3 }
 }
 
 /**
@@ -37,7 +37,7 @@ interface GestureOut {
  *
  *   wave an open hand            wake up
  *   index finger up, move        move the pointer
- *   pinch thumb and index        press (hold and move to drag or scroll)
+ *   pinch thumb and index        press when let go (hold and move to scroll)
  *   open hand, swipe left        Back
  *   open hand, held still        Play / Pause
  *   fist, held still             lock, and again to unlock
@@ -69,9 +69,13 @@ class GestureEngine(private val out: GestureOut) {
 
     // pointer
     private var px = -1f; private var py = -1f
-    private val fx = OneEuro(); private val fy = OneEuro()
+    private val fx = OneEuro(); private val fy = OneEuro()     // the index fingertip: where the pointer goes
+    private val gx = OneEuro(); private val gy = OneEuro()     // the palm: steady while the fingers pinch
     private var following = false
     private var ax = 0f; private var ay = 0f
+    private var bx = 0f; private var by = 0f
+    private class Spot(val t: Long, val x: Float, val y: Float)
+    private val spots = ArrayDeque<Spot>()         // where the pointer has just been
     private var lastPointT = -100_000L
     private var lastPointerT = -100_000L
     private var shownVisible = false; private var shownPressed = false; private var shownX = -1f; private var shownY = -1f
@@ -80,6 +84,7 @@ class GestureEngine(private val out: GestureOut) {
     private var touching = false
     private var dragging = false
     private var pinchAx = 0f; private var pinchAy = 0f
+    private var pinchT = 0L
     private var lastTouchEnd = -100_000L
 
     // holds (open hand: pause, fist: lock)
@@ -179,46 +184,61 @@ class GestureEngine(private val out: GestureOut) {
 
     private fun point(t: Long, hand: Hand?, r: Reading?) {
         if (hand == null || r == null) {
-            if (touching && t - lastHandT > LOST_MS) { touching = false; dragging = false; out.touch(GestureOut.CANCEL, px, py) }
+            // The hand went away mid-press: nothing is pressed.
+            if (touching && t - lastHandT > LOST_MS) { touching = false; dragging = false }
             return
         }
-        val control = touching || stable == Pose.POINT || stable == Pose.PINCH
+        // Once the pointer follows the finger it keeps following while the index finger is up, even
+        // if the other fingers are not neatly curled: a pointer that stops and starts feels broken.
+        val loose = following && r.upright && r.fingers[0] >= LOOSE_INDEX && r.pose != Pose.OPEN && r.pose != Pose.FIST && !r.openish
+        val control = touching || stable == Pose.POINT || stable == Pose.PINCH || loose
         if (!control) { following = false; return }
         if (px < 0f) { px = screenW / 2f; py = screenH / 2f }
         lastPointerT = t
 
-        var dx = 0f; var dy = 0f
+        // One third of the screen's width per palm length: about 30 cm of hand crosses the screen.
+        val gain = screenW / 3f * speed / sRef
+        var dx = 0f; var dy = 0f      // the fingertip's move
+        var hx = 0f; var hy = 0f      // the palm's move
         if (!following) {
-            fx.reset(); fy.reset(); following = true
-            ax = fx.filter(hand.cx, t, sRef); ay = fy.filter(hand.cy, t, sRef)
+            fx.reset(); fy.reset(); gx.reset(); gy.reset(); following = true; spots.clear()
+            ax = fx.filter(hand.x(8), t, sRef); ay = fy.filter(hand.y(8), t, sRef)
+            bx = gx.filter(hand.cx, t, sRef); by = gy.filter(hand.cy, t, sRef)
         } else {
-            val nx = fx.filter(hand.cx, t, sRef); val ny = fy.filter(hand.cy, t, sRef)
-            // One third of the screen's width per palm length: about 30 cm of hand crosses the screen.
-            val gain = screenW / 3f * speed / sRef
+            val nx = fx.filter(hand.x(8), t, sRef); val ny = fy.filter(hand.y(8), t, sRef)
             dx = (nx - ax) * gain; dy = (ny - ay) * gain
             ax = nx; ay = ny
+            val mx = gx.filter(hand.cx, t, sRef); val my = gy.filter(hand.cy, t, sRef)
+            hx = (mx - bx) * gain; hy = (my - by) * gain
+            bx = mx; by = my
         }
 
         if (!touching) {
             val armed = t - lastPointT <= ARM_MS || t - lastTouchEnd <= ARM_MS
             if (stable == Pose.PINCH && armed) {
-                touching = true; dragging = false; pinchAx = ax; pinchAy = ay
-                out.touch(GestureOut.DOWN, px, py)
-            } else if (stable == Pose.POINT) {
-                lastPointT = t
+                touching = true; dragging = false; pinchAx = bx; pinchAy = by; pinchT = t
+                // Closing the fingers pulls the fingertip down: press where it pointed a moment before.
+                spots.lastOrNull { t - it.t >= PINCH_REWIND_MS }?.let { px = it.x; py = it.y }
+            } else if (stable != Pose.PINCH) {
+                if (stable == Pose.POINT) lastPointT = t
                 // Fingers closing for a pinch: hold the pointer still so the press lands where it was aimed.
                 if (r.pinch2 >= Poses.PINCH_OFF_2D) move(dx, dy)
+                spots.addLast(Spot(t, px, py))
+                while (spots.size > 1 && t - spots.first().t > 600) spots.removeFirst()
             }
         } else if (stable != Pose.PINCH) {
+            val wasDrag = dragging
             touching = false; dragging = false; lastTouchEnd = t; lastPointT = t
-            out.touch(GestureOut.UP, px, py)
+            // Fresh start for the fingertip, so opening the fingers does not kick the pointer.
+            fx.reset(); fy.reset(); ax = fx.filter(hand.x(8), t, sRef); ay = fy.filter(hand.y(8), t, sRef)
+            spots.clear()
+            if (!wasDrag) { out.click(px, py); out.say("Click") }
         } else if (!dragging) {
-            // A press stays a clean tap until the hand has really moved: then it becomes a drag.
-            val mx = ax - pinchAx; val my = ay - pinchAy
+            // A pinch stays a clean press until the hand has really moved: then it scrolls.
+            val mx = bx - pinchAx; val my = by - pinchAy
             if (sqrt(mx * mx + my * my) > DRAG_START * sRef) dragging = true
-        } else if (dx != 0f || dy != 0f) {
-            move(dx, dy)
-            out.touch(GestureOut.MOVE, px, py)
+        } else if (hx != 0f || hy != 0f) {
+            out.scroll(px, py, hx, hy)
         }
     }
 
@@ -279,7 +299,7 @@ class GestureEngine(private val out: GestureOut) {
         }
         hand!!
         if (mustRelease || t < holdBlockUntil) { holdPose = Pose.OTHER; return Pose.OTHER }
-        val room = (if (pose == Pose.FIST) 0.6f else 0.45f) * sRef
+        val room = (if (pose == Pose.FIST) 0.6f else 0.3f) * sRef
         if (pose != holdPose) { holdPose = pose; holdStart = t; holdX = hand.cx; holdY = hand.cy }
         else if (abs(hand.cx - holdX) > room || abs(hand.cy - holdY) > room) { holdStart = t; holdX = hand.cx; holdY = hand.cy }
         val need = if (pose == Pose.FIST) FIST_MS else PALM_MS
@@ -292,7 +312,7 @@ class GestureEngine(private val out: GestureOut) {
     }
 
     private fun toggleLock(t: Long) {
-        if (touching) { touching = false; dragging = false; out.touch(GestureOut.CANCEL, px, py) }
+        touching = false; dragging = false
         if (mode == Mode.LOCKED) wake(t, "Unlocked")
         else { mode = Mode.LOCKED; following = false; trail.clear(); swipeT = -1; resetWave(); out.say("Locked") }
     }
@@ -311,7 +331,8 @@ class GestureEngine(private val out: GestureOut) {
         if (held != Pose.OTHER) {
             val need = if (held == Pose.FIST) FIST_MS else PALM_MS
             // The bar starts a little late so a hand only passing through shows nothing.
-            progress = ((lastHandT - holdStart - HOLD_SHOW_MS).toFloat() / (need - HOLD_SHOW_MS)).coerceIn(0f, 1f)
+            val late = if (held == Pose.FIST) HOLD_SHOW_MS else PALM_SHOW_MS
+            progress = ((lastHandT - holdStart - late).toFloat() / (need - late)).coerceIn(0f, 1f)
             progress = (progress * 20).toInt() / 20f
         }
         val h = if (held != Pose.OTHER && progress <= 0f) (if (mode == Mode.LOCKED && hand != null) Hint.LOCKED_HAND else Hint.NONE) else hint
@@ -329,7 +350,9 @@ class GestureEngine(private val out: GestureOut) {
         const val AFTER_WAKE_MS = 1500L   // just woken: the tail of the wave is not a swipe or a hold
         const val POINTER_HIDE_MS = 4000L
         const val ARM_MS = 700L           // a pinch presses only this soon after pointing
-        const val DRAG_START = 0.22f      // palm lengths the hand must move for a press to become a drag
+        const val DRAG_START = 0.25f      // palm lengths the hand must move for a pinch to become a scroll
+        const val PINCH_REWIND_MS = 180L  // a pinch presses where the pointer was this long before
+        const val LOOSE_INDEX = 0.75f     // how straight the index finger must stay to keep the pointer following
         const val WAVE_STROKE = 0.6f      // palm lengths per stroke of a wave
         const val WAVE_MS = 2500L
         const val WAVE_GAP_MS = 700L
@@ -338,9 +361,10 @@ class GestureEngine(private val out: GestureOut) {
         const val SWIPE_CONFIRM_MS = 250L
         const val SWIPE_RETURN = 1.0f     // coming back this far cancels it
         const val SWIPE_AGAIN_MS = 900L
-        const val PALM_MS = 900L
+        const val PALM_MS = 2000L         // an open hand must stay still this long: shorter and the start of a swipe pauses
         const val FIST_MS = 1000L
         const val HOLD_SHOW_MS = 250L
+        const val PALM_SHOW_MS = 600L     // an open hand is often just passing: say nothing for longer
         const val HOLD_AGAIN_MS = 1500L
     }
 }

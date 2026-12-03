@@ -147,11 +147,11 @@ is allowed by itself; without it, tap **Camera check** once and allow the camera
 | Do this | It does |
 | --- | --- |
 | Wave an open hand side to side | Wakes the hand remote (a badge shows top right on the TV) |
-| Index finger up, move your hand | Moves the pointer |
-| Pinch thumb and index finger | Presses where the pointer is |
-| Hold the pinch and move | Drags, which scrolls lists and pages |
+| Index finger up, move it | The pointer follows your fingertip |
+| Pinch thumb and index finger, then let go | Clicks where the pointer is |
+| Hold the pinch and move your hand | Scrolls lists and pages |
 | Open hand, swipe to the left | Back |
-| Open hand, held still for a second | Play / Pause |
+| Open hand, held still for two seconds | Play / Pause |
 | Fist, held still for a second | Locks the hand remote; the same again unlocks it |
 
 It falls asleep after 10 seconds with no hand in view, so nothing happens by accident; wave to wake

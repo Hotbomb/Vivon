@@ -20,7 +20,7 @@ class Hand(val px: FloatArray, val world: FloatArray) {
     fun x(i: Int) = px[i * 2]
     fun y(i: Int) = px[i * 2 + 1]
 
-    /** The middle of the palm. It hardly moves when the fingers do, so the pointer follows this. */
+    /** The middle of the palm. It hardly moves when the fingers do: swipes, holds and scrolling follow this. */
     val cx: Float = (x(0) + x(5) + x(9) + x(13) + x(17)) / 5f
     val cy: Float = (y(0) + y(5) + y(9) + y(13) + y(17)) / 5f
 
@@ -123,7 +123,7 @@ object Poses {
  * The "one euro" filter (Casiez, Roussel and Vogel, 2012): smooths a shaky position hard while it
  * is still and lightly while it moves fast, so the pointer is steady but does not lag.
  */
-class OneEuro(private val minCutoff: Float = 1.0f, private val beta: Float = 0.7f, private val dCutoff: Float = 1.0f) {
+class OneEuro(private val minCutoff: Float = 1.2f, private val beta: Float = 5f, private val dCutoff: Float = 1.0f) {
     private var has = false
     private var x = 0f
     private var dx = 0f
