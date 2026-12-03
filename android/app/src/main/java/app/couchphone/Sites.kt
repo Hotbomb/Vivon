@@ -43,6 +43,7 @@ object Sites {
 
     /** Every website tile: the ones added here, then shortcuts pinned from browsers. */
     fun list(): List<Site> {
+        seed()
         val own = added()
         val hosts = own.mapNotNull { android.net.Uri.parse(it.url).host?.removePrefix("www.") }.toSet()
         return own + pinned().filter { android.net.Uri.parse(it.url).host?.removePrefix("www.") !in hosts }
@@ -146,7 +147,21 @@ object Sites {
         return found
     }
 
-    /** The websites added from the remote. */
+    /**
+     * YouTube's TV pages, as a tile from the start (once: taken off, it stays off). They open in the
+     * Couch browser, which tells YouTube it is a TV (BrowserActivity).
+     */
+    @Synchronized private fun seed() {
+        if (Store.bool("site_seed_youtube_tv")) return
+        Store.putBool("site_seed_youtube_tv", true)
+        val have = added()
+        if (have.any { it.url.contains("youtube.com/tv") }) return
+        val s = Site("youtube-tv", "YouTube TV", "https://www.youtube.com/tv", null)
+        save(have + s)
+        requestIcon(s)
+    }
+
+
     @Synchronized private fun added(): List<Site> {
         val a = Store.str("sites")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return emptyList()
         return (0 until a.length()).mapNotNull { i ->

@@ -37,6 +37,7 @@ object Gestures : GestureOut {
     @Volatile private var displayChecked = 0L
     @Volatile private var inputError: String? = null
     @Volatile private var pointing = false
+    @Volatile private var menuOpen = false
     private var hoverX = -1; private var hoverY = -1
     @Volatile private var mode = Mode.ASLEEP
     @Volatile private var hint = Hint.NONE
@@ -150,7 +151,8 @@ object Gestures : GestureOut {
         pointing = visible
         overlay?.pointer(displayId, x, y, visible, pressed, dwell)
         // The app under the pointer hears a mouse moving, so tiles and buttons light up as it passes.
-        if (visible && !pressed && (x.toInt() != hoverX || y.toInt() != hoverY)) {
+        // (Not with the menu open: what is underneath must not react to the pointer crossing it.)
+        if (visible && !pressed && !menuOpen && (x.toInt() != hoverX || y.toInt() != hoverY)) {
             hoverX = x.toInt(); hoverY = y.toInt()
             try { RootInput.mouseMove(displayId, x, y); inputError = null } catch (e: Exception) { inputError = e.message }
         }
@@ -175,6 +177,11 @@ object Gestures : GestureOut {
         if (!on) return
         try { RootInput.mouseWheel(displayId, x, y, dy / WHEEL_PX, -dx / WHEEL_PX); inputError = null }
         catch (e: Exception) { inputError = e.message; Log.w(TAG, "scroll: ${e.message}") }
+    }
+
+    override fun menu(open: Boolean, x: Float, y: Float, pick: Int, fill: Float) {
+        menuOpen = open && on
+        overlay?.menu(displayId, open && on, x, y, pick, fill)
     }
 
     override fun key(name: String) {

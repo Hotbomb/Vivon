@@ -30,6 +30,11 @@ interface GestureOut {
     fun key(name: String)
     /** A word to flash on the TV: what was just understood. */
     fun say(text: String)
+    /**
+     * The ring menu, its middle at [x], [y]. [pick] is the entry the pointer is on ([GestureEngine.MENU], or -1 for
+     * none), [fill] 0 to 1 how far holding still on it has got.
+     */
+    fun menu(open: Boolean, x: Float, y: Float, pick: Int, fill: Float)
     fun state(mode: Mode, hint: Hint, progress: Float)
 }
 
@@ -39,7 +44,8 @@ interface GestureOut {
  *   wave an open hand            wake up
  *   index finger up, move        move the pointer
  *   pinch thumb and index        the pointer's circle fills, then it presses (move away to call it off)
- *   pinch twice                  presses at once
+ *   pinch twice                  a ring menu around the pointer: Home, Back, Play / Pause, volume.
+ *                                Move towards one and pinch (or hold still); pinch in the middle to close
  *   pinch, hold and move         scroll
  *   open hand, swipe left        Back
  *   open hand, held still        Play / Pause
@@ -90,6 +96,11 @@ class GestureEngine(private val out: GestureOut) {
     private var dwellT = 0L; private var dwellX = 0f; private var dwellY = 0f; private var dwellDone = true
     private var shownDwell = 0f
     private var pendOn = false; private var pendT = 0L; private var pendX = 0f; private var pendY = 0f
+    // the ring menu
+    private var menuOn = false; private var menuX = 0f; private var menuY = 0f
+    private var menuPick = -1; private var menuT = 0L; private var menuStill = 0L
+    private var menuFired = false; private var menuFiredT = 0L
+    private var shownMenu = false; private var shownPick = -1; private var shownFill = 0f
     private var shownVisible = false; private var shownPressed = false; private var shownX = -1f; private var shownY = -1f
 
     // press
@@ -156,15 +167,17 @@ class GestureEngine(private val out: GestureOut) {
             Mode.AWAKE -> {
                 point(t, hand, r)
                 pending(t, r)
+                menu(t, r)
                 swipe(t, hand, r)
                 if (!touching && t - lastIntent > (if (lockWhenIdle && fistOn) LOCK_MS else SLEEP_MS)) {
-                    following = false; resetWave(); trail.clear(); swipeT = -1; pendOn = false
+                    following = false; resetWave(); trail.clear(); swipeT = -1; pendOn = false; menuOn = false
                     if (lockWhenIdle && fistOn) { mode = Mode.LOCKED; out.say("Locked") } else mode = Mode.ASLEEP
                 }
             }
             Mode.LOCKED -> {}
         }
         showPointer(t)
+        showMenu(t)
         report(hand, r, held)
     }
 
@@ -266,16 +279,17 @@ class GestureEngine(private val out: GestureOut) {
                 touching = true; dragging = false; pinchAx = bx; pinchAy = by; pinchT = t
                 dwellT = t; dwellDone = true
                 // Closing the fingers pulls the fingertip down: press where it pointed a moment before.
-                spots.lastOrNull { t - it.t >= PINCH_REWIND_MS }?.let { px = it.x; py = it.y }
-                if (pendOn) {
-                    // The second pinch of two: press now, where the first one aimed.
-                    pendOn = false; px = pendX; py = pendY
-                    out.click(px, py); out.say("Click")
+                // (In the menu: back to where it was just before they began to close. The entries are big.)
+                (if (menuOn) spots.lastOrNull() else spots.lastOrNull { t - it.t >= PINCH_REWIND_MS })?.let { px = it.x; py = it.y }
+                if (menuOn) menuChoose(t)
+                else if (pendOn) {
+                    // The second pinch of two: the menu, around where the first one aimed. Nothing is pressed.
+                    pendOn = false; openMenu(t, pendX, pendY)
                 } else { pendOn = true; pendT = t; pendX = px; pendY = py }
             } else if (stable != Pose.PINCH) {
                 if (!r.pinched) lastPointT = t
                 move(dx, dy)
-                dwell(t, r)
+                if (!menuOn) dwell(t, r)
                 // Not while the fingers are closing: the press goes where the pointer was before that.
                 if (!r.pinched) spots.addLast(Spot(t, px, py))
                 while (spots.size > 1 && t - spots.first().t > 900) spots.removeFirst()
@@ -286,6 +300,8 @@ class GestureEngine(private val out: GestureOut) {
             fx.reset(); fy.reset(); ax = fx.filter(hand.x(8), t, sRef); ay = fy.filter(hand.y(8), t, sRef)
             spots.clear()
             dwellT = t; dwellX = px; dwellY = py; dwellDone = true
+        } else if (menuOn) {
+            // The menu is open: a pinch only chooses. Nothing scrolls underneath.
         } else if (!dragging) {
             // A pinch stays a clean press until the hand has really moved: then it scrolls.
             val mx = bx - pinchAx; val my = by - pinchAy
@@ -303,7 +319,73 @@ class GestureEngine(private val out: GestureOut) {
         // Fingers closing for a second pinch drag the fingertip, and the pointer with it: that is not "moving away".
         val closing = touching || r?.pinched == true
         if (t - lastHandT > LOST_MS || (!closing && ddx * ddx + ddy * ddy > room * room)) { pendOn = false; return }
+        // Fingers closing again right at the end: that is the second pinch arriving. Give it a moment.
+        if (t - pendT >= PINCH_FILL_MS && lastTouchEnd > pendT && r?.pinched == true && t - pendT < PINCH_FILL_MS + PINCH_LATE_MS) return
         if (t - pendT >= PINCH_FILL_MS) { pendOn = false; dwellT = t; dwellDone = true; out.click(pendX, pendY); out.say("Click") }
+    }
+
+    // ---------------------------------------------------------------- the ring menu
+
+    private fun openMenu(t: Long, x: Float, y: Float) {
+        // Far enough from the edges for the whole ring to show.
+        val reach = (MENU_R + MENU_ITEM) * screenH + 8f
+        menuX = if (screenW > 2 * reach) x.coerceIn(reach, screenW - reach) else screenW / 2f
+        menuY = if (screenH > 2 * reach) y.coerceIn(reach, screenH - reach) else screenH / 2f
+        px = menuX; py = menuY
+        menuOn = true; menuPick = -1; menuT = t; menuStill = t; menuFired = false
+        dwellT = t; dwellX = px; dwellY = py; dwellDone = true
+    }
+
+    private fun closeMenu(t: Long) {
+        menuOn = false
+        dwellT = t; dwellX = px; dwellY = py; dwellDone = true     // closing is not the start of a hold-still press
+    }
+
+    /** Which entry the pointer is on: by direction from the middle. -1 in the middle and far outside. */
+    private fun menuAt(x: Float, y: Float): Int {
+        val dx = x - menuX; val dy = y - menuY
+        val d = sqrt(dx * dx + dy * dy) / screenH
+        if (d < MENU_HUB || d > MENU_OUT) return -1
+        val deg = Math.toDegrees(kotlin.math.atan2(dx.toDouble(), -dy.toDouble()))     // 0 is up, clockwise
+        return (((deg + 30.0 + 360.0) % 360.0) / 60.0).toInt().coerceIn(0, 5)
+    }
+
+    private fun menu(t: Long, r: Reading?) {
+        if (!menuOn) return
+        // The hand was lowered, or nothing was chosen for a while: it closes by itself.
+        if (t - lastPointerT > MENU_GONE_MS || t - menuT > MENU_IDLE_MS) { closeMenu(t); return }
+        // Fingers closing drag the fingertip: what is chosen is what the pointer was on before that.
+        if (touching || r?.pinched == true) { menuStill = t; return }
+        val pick = menuAt(px, py)
+        if (pick != menuPick) { menuPick = pick; menuT = t; menuStill = t; menuFired = false }
+        else if (pick >= 0 && dwellOn && !menuFired && t - menuStill >= MENU_HOLD_MS) { menuFired = true; menuFiredT = t; menuDo(t, pick) }
+    }
+
+    /** A pinch with the menu open. */
+    private fun menuChoose(t: Long) {
+        if (menuPick < 0) { closeMenu(t); return }
+        // Holding still has just chosen it: the pinch that arrives a moment later is the same wish.
+        if (menuFired && t - menuFiredT < 800) return
+        menuDo(t, menuPick)
+    }
+
+    private fun menuDo(t: Long, pick: Int) {
+        menuT = t; menuStill = t
+        out.key(MENU[pick]); out.say(MENU_WORDS[pick])
+        // Volume is usually wanted a few steps at a time: the menu stays for those.
+        if (MENU[pick] !in MENU_STAYS) closeMenu(t)
+    }
+
+    private fun showMenu(t: Long) {
+        val open = menuOn && mode == Mode.AWAKE
+        if (!open) menuOn = false
+        val pick = if (open) menuPick else -1
+        val fill = if (open && pick >= 0 && dwellOn && !menuFired && t - menuStill > MENU_HOLD_SHOW_MS)
+            (((t - menuStill - MENU_HOLD_SHOW_MS).toFloat() / (MENU_HOLD_MS - MENU_HOLD_SHOW_MS)).coerceIn(0f, 1f) * 20).toInt() / 20f else 0f
+        if (open != shownMenu || pick != shownPick || fill != shownFill) {
+            shownMenu = open; shownPick = pick; shownFill = fill
+            out.menu(open, menuX, menuY, pick, fill)
+        }
     }
 
     /** Hold-still press: the pointer kept inside a small circle for long enough presses once. */
@@ -326,7 +408,7 @@ class GestureEngine(private val out: GestureOut) {
 
     private fun showPointer(t: Long) {
         val visible = mode == Mode.AWAKE && px >= 0f && t - lastPointerT < POINTER_HIDE_MS
-        val fill = if (pendOn) ((t - pendT).toFloat() / PINCH_FILL_MS).coerceIn(0.05f, 1f) else if (t - lastPointerT < 200) dwellProgress(t) else 0f
+        val fill = if (menuOn) 0f else if (pendOn) ((t - pendT).toFloat() / PINCH_FILL_MS).coerceIn(0.05f, 1f) else if (t - lastPointerT < 200) dwellProgress(t) else 0f
         val d = if (visible) (fill * 20).toInt() / 20f else 0f
         if (visible != shownVisible || touching != shownPressed || d != shownDwell || (visible && (px != shownX || py != shownY))) {
             shownVisible = visible; shownPressed = touching; shownX = px; shownY = py; shownDwell = d
@@ -344,7 +426,7 @@ class GestureEngine(private val out: GestureOut) {
             if (open) swipeMinX = min(swipeMinX, hand!!.cx)
             if (t - swipeT >= SWIPE_CONFIRM_MS) {
                 swipeT = -1; swipeBlockUntil = t + SWIPE_AGAIN_MS; trail.clear()
-                holdPose = Pose.OTHER; holdBlockUntil = t + SWIPE_AGAIN_MS
+                holdPose = Pose.OTHER; holdBlockUntil = t + SWIPE_AGAIN_MS; menuOn = false
                 out.key("back"); out.say("Back")
             }
             return
@@ -384,14 +466,14 @@ class GestureEngine(private val out: GestureOut) {
         val need = if (pose == Pose.FIST) FIST_MS else PALM_MS
         if (t - holdStart >= need) {
             mustRelease = true; holdBlockUntil = t + HOLD_AGAIN_MS
-            if (pose == Pose.FIST) toggleLock(t) else { trail.clear(); out.key("play_pause"); out.say("Play / Pause") }
+            if (pose == Pose.FIST) toggleLock(t) else { trail.clear(); menuOn = false; out.key("play_pause"); out.say("Play / Pause") }
             return Pose.OTHER
         }
         return pose
     }
 
     private fun toggleLock(t: Long) {
-        touching = false; dragging = false; pendOn = false
+        touching = false; dragging = false; pendOn = false; menuOn = false
         if (mode == Mode.LOCKED) wake(t, "Unlocked")
         else { mode = Mode.LOCKED; following = false; trail.clear(); swipeT = -1; resetWave(); out.say("Locked") }
     }
@@ -437,7 +519,21 @@ class GestureEngine(private val out: GestureOut) {
         const val APART_MS = 2500L        // ...this recently
         const val REST_SPEED = 0.25f      // palm lengths a second: slower than this...
         const val REST_AFTER_MS = 180L    // ...for this long, and the pointer rests
-        const val PINCH_FILL_MS = 900L    // one pinch presses after this long; a second pinch inside it presses at once
+        const val PINCH_FILL_MS = 600L    // one pinch presses after this long; a second pinch inside it opens the menu instead
+        const val PINCH_LATE_MS = 250L    // a second pinch already closing when that time is up still counts
+        /** The ring menu's entries, clockwise from the top: the remote keys they send. */
+        val MENU = arrayOf("home", "volume_up", "play_pause", "mute", "back", "volume_down")
+        val MENU_WORDS = arrayOf("Home", "Volume up", "Play / Pause", "Mute", "Back", "Volume down")
+        private val MENU_STAYS = setOf("volume_up", "volume_down", "mute")
+        // Sizes as parts of the screen's height.
+        const val MENU_R = 0.236f         // from the middle to the middle of an entry
+        const val MENU_ITEM = 0.08f       // an entry's radius
+        const val MENU_HUB = 0.085f       // closer to the middle than this is "none": a pinch there closes
+        const val MENU_OUT = 0.40f        // and so is further out than this
+        const val MENU_IDLE_MS = 6000L    // nothing chosen or moved to for this long: it closes
+        const val MENU_GONE_MS = 1200L    // the hand lowered for this long: it closes
+        const val MENU_HOLD_MS = 1200L    // holding still on an entry this long chooses it (when hold-still presses are on)
+        const val MENU_HOLD_SHOW_MS = 400L
         const val PINCH_CANCEL = 0.06f    // of the screen's width: moving the pointer this far calls the press off
         const val REST_ROOM = 0.05f       // palm lengths the fingertip must leave the spot by to move it again
         const val DWELL_MS = 1500L        // holding the pointer still this long presses

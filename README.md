@@ -149,7 +149,7 @@ is allowed by itself; without it, tap **Camera check** once and allow the camera
 | Fist, held still for a second | Unlocks the hand remote (a badge shows top right on the TV) |
 | Index finger up, move it | The pointer follows your fingertip |
 | Pinch thumb and index finger once | The pointer's circle fills, then it clicks (move the pointer away to call it off) |
-| Pinch twice | Clicks at once |
+| Pinch twice | Opens a ring menu around the pointer: Home, Back, Play / Pause, Volume up, Volume down, Mute. Move towards one and pinch; pinch in the middle to close |
 | Hold the pointer still for 1.5 seconds | Also clicks (a ring fills around the pointer); can be switched off |
 | Hold the pinch and move your hand | Scrolls lists and pages |
 | Open hand, swipe to the left | Back |

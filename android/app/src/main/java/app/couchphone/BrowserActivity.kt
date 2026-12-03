@@ -81,8 +81,12 @@ class BrowserActivity : Activity() {
         val url = i?.dataString ?: return
         if (!url.startsWith("http")) return
         player = false
+        // YouTube's TV pages are only given to a TV: say we are one, there and nowhere else.
+        tv = isTv(url)
+        val ua = if (tv) Store.str("tv_ua")?.takeIf { it.isNotBlank() } ?: TV_UA else plainUa
+        if (web.settings.userAgentString != ua) web.settings.userAgentString = ua
         web.loadUrl(url)
-        say(getString(R.string.browser_hint), 4000)
+        if (tv) web.requestFocus() else say(getString(R.string.browser_hint), 4000)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -97,7 +101,8 @@ class BrowserActivity : Activity() {
         s.javaScriptCanOpenWindowsAutomatically = false
         s.setSupportMultipleWindows(true)   // so a new window can be refused (onCreateWindow)
         // A normal Chrome on Android, without WebView's "wv": some sites refuse built-in browsers.
-        s.userAgentString = s.userAgentString.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
+        plainUa = s.userAgentString.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
+        s.userAgentString = plainUa
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.setBackgroundColor(Color.BLACK)
@@ -119,7 +124,7 @@ class BrowserActivity : Activity() {
             }
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
                 if (Ads.blocked(req.url.host)) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))) else null
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) { player = false; inject() }
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) { player = false; tv = isTv(url); inject() }
             override fun onPageFinished(view: WebView, url: String) { inject() }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -185,7 +190,15 @@ class BrowserActivity : Activity() {
     private val navJs by lazy { asset("www/ontv/browser-nav.js") ?: "" }
 
     /** The navigation script, in the top frame (again after each load; it keeps itself to one copy). */
-    private fun inject() { if (navJs.isNotEmpty()) web.evaluateJavascript(navJs, null) }
+    private fun inject() { if (navJs.isNotEmpty() && !tv) web.evaluateJavascript(navJs, null) }
+
+    /** A page made for TVs (YouTube's): it takes the arrows, OK and Back itself, as from a TV's remote. */
+    private var tv = false
+    private var plainUa = ""
+    private fun isTv(url: String): Boolean {
+        val u = Uri.parse(url)
+        return u.host?.removePrefix("www.") == "youtube.com" && (u.path == "/tv" || u.path?.startsWith("/tv/") == true)
+    }
 
     private fun say(text: String, ms: Long) {
         toast.text = text
@@ -204,6 +217,12 @@ class BrowserActivity : Activity() {
         }
         // only the remote's OK picks; Enter belongs to the page (a search box submits with it)
         val ok = code == KeyEvent.KEYCODE_DPAD_CENTER
+        if (tv) {
+            // OK is Enter and Back is Escape to a TV page; the arrows go as they are.
+            val to = when (code) { KeyEvent.KEYCODE_DPAD_CENTER -> KeyEvent.KEYCODE_ENTER; KeyEvent.KEYCODE_BACK -> KeyEvent.KEYCODE_ESCAPE; else -> code }
+            if (to == code) return super.dispatchKeyEvent(e)
+            return web.dispatchKeyEvent(KeyEvent(e.downTime, e.eventTime, e.action, to, e.repeatCount, e.metaState))
+        }
         if (code == KeyEvent.KEYCODE_BACK) {
             if (e.action == KeyEvent.ACTION_UP) back()
             return true
@@ -343,6 +362,8 @@ class BrowserActivity : Activity() {
 
         /** Opens an address in the Couch browser on the TV. */
         fun open(url: String) = Dex.openInCouch(url)
+        /** A Samsung TV's browser, as YouTube knows it. */
+        private const val TV_UA = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.0 TV Safari/537.36"
     }
 }
 

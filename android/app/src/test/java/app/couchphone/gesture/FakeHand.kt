@@ -67,6 +67,8 @@ class Recorder : GestureOut {
     var x = -1f; var y = -1f; var visible = false; var pressed = false
     var mode = Mode.ASLEEP; var hint = Hint.NONE; var progress = 0f
     var dwell = 0f
+    var menuOpen = false; var menuX = 0f; var menuY = 0f; var menuPick = -1; var menuFill = 0f
+    override fun menu(open: Boolean, x: Float, y: Float, pick: Int, fill: Float) { menuOpen = open; menuX = x; menuY = y; menuPick = pick; menuFill = fill }
     override fun pointer(x: Float, y: Float, visible: Boolean, pressed: Boolean, dwell: Float) { this.x = x; this.y = y; this.visible = visible; this.pressed = pressed; this.dwell = dwell }
     override fun click(x: Float, y: Float) { clicks += x to y }
     override fun scroll(x: Float, y: Float, dx: Float, dy: Float) { scrolls += dx to dy }

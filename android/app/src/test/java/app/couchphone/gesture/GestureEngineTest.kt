@@ -114,14 +114,90 @@ class GestureEngineTest {
         assertEquals(1, out.clicks.size)
     }
 
-    @Test fun twoPinchesPressAtOnce() {
+    /** Two pinches: the menu is open, and nothing was pressed. */
+    private fun openMenu() {
         wake()
         show(Shape.PINCH, 200); show(Shape.POINT, 200)
+        show(Shape.PINCH, 200); show(Shape.POINT, 200)
+    }
+
+    @Test fun twoPinchesOpenTheMenuAndPressNothing() {
+        openMenu()
+        assertTrue(out.menuOpen)
+        assertEquals("nothing chosen yet", -1, out.menuPick)
+        show(Shape.POINT, 300)
+        assertTrue(out.clicks.isEmpty()); assertTrue(out.keys.isEmpty())
+    }
+
+    @Test fun movingUpAndPinchingGoesHome() {
+        openMenu()
+        show(Shape.POINT, 400, y0 = 400f, y1 = 400f - 0.4f * size)
+        assertEquals(0, out.menuPick)
+        show(Shape.PINCH, 200, y0 = 400f - 0.4f * size)
+        assertEquals(listOf("home"), out.keys)
+        assertFalse("Home closes the menu", out.menuOpen)
+        show(Shape.POINT, 2500, y0 = 400f - 0.4f * size)
         assertTrue(out.clicks.isEmpty())
-        show(Shape.PINCH, 200)
-        assertEquals("on the second pinch, without waiting", 1, out.clicks.size)
+        assertEquals(1, out.keys.size)
+    }
+
+    @Test fun volumeKeepsTheMenuOpenForMoreSteps() {
+        engine.dwellOn = false
+        openMenu()
+        // up and to the right: Volume up
+        show(Shape.POINT, 400, x0 = 600f, x1 = 600f + 0.35f * size, y0 = 400f, y1 = 400f - 0.2f * size)
+        assertEquals(1, out.menuPick)
+        val x = 600f + 0.35f * size; val y = 400f - 0.2f * size
+        show(Shape.PINCH, 200, x0 = x, y0 = y); show(Shape.POINT, 300, x0 = x, y0 = y)
+        show(Shape.PINCH, 200, x0 = x, y0 = y); show(Shape.POINT, 300, x0 = x, y0 = y)
+        assertEquals(listOf("volume_up", "volume_up"), out.keys)
+        assertTrue(out.menuOpen)
+    }
+
+    @Test fun pinchInTheMiddleClosesTheMenu() {
+        openMenu()
+        show(Shape.POINT, 300)
+        show(Shape.PINCH, 200); show(Shape.POINT, 200)
+        assertFalse(out.menuOpen)
         show(Shape.POINT, 2000)
-        assertEquals("and only once", 1, out.clicks.size)
+        assertTrue(out.keys.isEmpty()); assertTrue(out.clicks.isEmpty())
+    }
+
+    @Test fun holdingStillOnAnEntryChoosesItOnce() {
+        engine.dwellOn = true
+        openMenu()
+        show(Shape.POINT, 400, x0 = 600f, x1 = 600f - 0.35f * size, y0 = 400f, y1 = 400f + 0.2f * size)   // down left: Back
+        assertEquals(4, out.menuPick)
+        show(Shape.POINT, 1600, x0 = 600f - 0.35f * size, y0 = 400f + 0.2f * size)
+        assertEquals(listOf("back"), out.keys)
+        assertFalse(out.menuOpen)
+        assertTrue(out.clicks.isEmpty())
+    }
+
+    @Test fun theMenuClosesWhenTheHandIsLowered() {
+        openMenu()
+        show(null, 1600)
+        assertFalse(out.menuOpen)
+        assertTrue(out.keys.isEmpty())
+    }
+
+    @Test fun theMenuClosesByItselfAfterAWhile() {
+        engine.dwellOn = false
+        openMenu()
+        show(Shape.POINT, 6500)
+        assertFalse(out.menuOpen)
+        assertTrue(out.keys.isEmpty()); assertTrue(out.clicks.isEmpty())
+    }
+
+    @Test fun theMenuStaysOnTheScreenNearACorner() {
+        wake()
+        show(Shape.POINT, 1500, x0 = 600f, x1 = 600f + 12 * size, y0 = 400f, y1 = 400f - 12 * size)
+        val x = 600f + 12 * size; val y = 400f - 12 * size
+        show(Shape.PINCH, 200, x0 = x, y0 = y); show(Shape.POINT, 200, x0 = x, y0 = y)
+        show(Shape.PINCH, 200, x0 = x, y0 = y); show(Shape.POINT, 200, x0 = x, y0 = y)
+        assertTrue(out.menuOpen)
+        val reach = (GestureEngine.MENU_R + GestureEngine.MENU_ITEM) * engine.screenH
+        assertTrue(out.menuX + reach <= engine.screenW); assertTrue(out.menuY - reach >= 0f)
     }
 
     @Test fun movingAwayCallsThePressOff() {
@@ -170,12 +246,12 @@ class GestureEngineTest {
 
     @Test fun loweringTheHandAndPointingAgainCarriesOnFromThePointer() {
         wake()
-        show(Shape.POINT, 500, x0 = 600f, x1 = 600f + 0.6f * size)
+        show(Shape.POINT, 500, x0 = 600f, x1 = 600f + 0.35f * size)
         val x = out.x; val y = out.y
         show(null, 1200)                                    // hand down
         show(Shape.POINT, 500, x0 = 300f, y0 = 700f)        // up again somewhere else
         assertEquals("no jump", x, out.x, 1f); assertEquals(y, out.y, 1f)
-        show(Shape.POINT, 500, x0 = 300f, x1 = 300f + 0.6f * size, y0 = 700f)
+        show(Shape.POINT, 500, x0 = 300f, x1 = 300f + 0.35f * size, y0 = 700f)
         assertTrue(out.x > x + 50f)
     }
 

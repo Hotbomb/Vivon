@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Choreographer
 import android.view.Gravity
@@ -60,6 +61,8 @@ class Overlay(private val app: Context) {
         }
     }
     private var badge: Badge? = null
+    private var ring: Ring? = null
+    private var ringHalf = 0f
     @Volatile var error: String? = null; private set
     private var failedAt = 0L
 
@@ -71,7 +74,7 @@ class Overlay(private val app: Context) {
         if (v.visibility != want) {
             v.visibility = want
             // No pointer: its window goes too, so nothing of ours lies over the picture.
-            cursorHolder?.visibility = if (visible) View.VISIBLE else View.GONE
+            holderShown()
             // Appearing: start where it is, not gliding in from where it was last time.
             if (visible) { cx = x; cy = y; tx = x; ty = y; vx = 0f; vy = 0f; seenAt = 0L; v.translationX = x - half; v.translationY = y - half }
         }
@@ -80,6 +83,22 @@ class Overlay(private val app: Context) {
             cursorHolder?.let { if (it.width > 0) { maxX = it.width - 1f; maxY = it.height - 1f } }
             if (!gliding && (cx != tx || cy != ty)) { gliding = true; lastFrame = 0L; Choreographer.getInstance().postFrameCallback(glide) }
         }
+    }
+
+    /** The window is there only while the pointer or the menu is: otherwise nothing of ours lies over the picture. */
+    private fun holderShown() {
+        val any = cursor?.visibility == View.VISIBLE || ring?.visibility == View.VISIBLE
+        cursorHolder?.visibility = if (any) View.VISIBLE else View.GONE
+    }
+
+    /** The ring menu, its middle at [x], [y]; [pick] is lit, and fills by [fill] while held still on. */
+    fun menu(display: Int, open: Boolean, x: Float, y: Float, pick: Int, fill: Float) = main.post {
+        if (!ready(display)) return@post
+        val v = ring ?: return@post
+        if (open) { v.translationX = x - ringHalf; v.translationY = y - ringHalf }
+        if (v.pick != pick || v.fill != fill) { v.pick = pick; v.fill = fill; v.invalidate() }
+        val want = if (open) View.VISIBLE else View.INVISIBLE
+        if (v.visibility != want) { v.visibility = want; holderShown() }
     }
 
     /** [text] null hides the badge. [progress] above 0 draws a bar filling up under the words. */
@@ -98,7 +117,7 @@ class Overlay(private val app: Context) {
         val w = wm
         cursorHolder?.let { runCatching { w?.removeViewImmediate(it) } }
         badge?.let { runCatching { w?.removeViewImmediate(it) } }
-        cursor = null; cursorHolder = null; badge = null; wm = null; displayId = -1
+        cursor = null; ring = null; cursorHolder = null; badge = null; wm = null; displayId = -1
     }
 
     /** Puts both windows on [display], moving them when the TV's display changes. Main thread only. */
@@ -116,7 +135,15 @@ class Overlay(private val app: Context) {
 
             val cv = Cursor(c, dp).apply { visibility = View.INVISIBLE }
             val cs = (CURSOR_DP * dp).toInt(); half = cs / 2f
-            val holder = FrameLayout(c).apply { clipChildren = false; clipToPadding = false; visibility = View.GONE; addView(cv, FrameLayout.LayoutParams(cs, cs)) }
+            val m = DisplayMetrics()
+            @Suppress("DEPRECATION") d.getRealMetrics(m)
+            val rv = Ring(c, dp, m.heightPixels.toFloat()).apply { visibility = View.INVISIBLE }
+            val rs = (2 * (GestureEngine.MENU_R + GestureEngine.MENU_ITEM) * m.heightPixels + 8 * dp).toInt(); ringHalf = rs / 2f
+            // The ring under the pointer, so the pointer shows on top of it.
+            val holder = FrameLayout(c).apply {
+                clipChildren = false; clipToPadding = false; visibility = View.GONE
+                addView(rv, FrameLayout.LayoutParams(rs, rs)); addView(cv, FrameLayout.LayoutParams(cs, cs))
+            }
             val clp = params(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT).apply { gravity = Gravity.TOP or Gravity.START; title = "Couch Phone pointer" }
             w.addView(holder, clp)
 
@@ -126,7 +153,7 @@ class Overlay(private val app: Context) {
             }
             w.addView(bv, blp)
 
-            wm = w; cursor = cv; cursorHolder = holder; badge = bv; displayId = display; error = null; failedAt = 0L
+            wm = w; ring = rv; cursor = cv; cursorHolder = holder; badge = bv; displayId = display; error = null; failedAt = 0L
             true
         } catch (e: Throwable) {
             Log.w("couchphone.overlay", "overlay on display $display", e)
@@ -171,6 +198,81 @@ class Overlay(private val app: Context) {
             canvas.drawCircle(m, m, r, dark); canvas.drawCircle(m, m, r, line)
             canvas.drawLine(m - arm, m, m + arm, m, dark); canvas.drawLine(m, m - arm, m, m + arm, dark)
             canvas.drawLine(m - arm, m, m + arm, m, line); canvas.drawLine(m, m - arm, m, m + arm, line)
+        }
+    }
+
+    /**
+     * The ring menu: six round entries around a middle that closes it. Sizes come from the engine
+     * (parts of the screen's height [h]), so what is drawn is exactly what the pointer chooses.
+     */
+    private class Ring(c: Context, private val dp: Float, private val h: Float) : View(c) {
+        var pick = -1
+        var fill = 0f
+        private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F2141614") }
+        private val lit = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F23A2C10") }
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f * dp; color = Color.parseColor("#66FFFFFF") }
+        private val hub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2f * dp; color = Color.parseColor("#99FFFFFF")
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(8f * dp, 6f * dp), 0f)
+        }
+        private val hubBack = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B3141614") }
+        private val filling = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AMBER; alpha = 110 }
+        private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+        private val words = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+        private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; color = Color.parseColor("#CCF2EAD8") }
+        private val clip = Path()
+        private val p = Path()
+
+        override fun onDraw(canvas: Canvas) {
+            val m = width / 2f
+            val ringR = GestureEngine.MENU_R * h; val r = GestureEngine.MENU_ITEM * h; val hubR = GestureEngine.MENU_HUB * h * 0.8f
+            canvas.drawCircle(m, m, hubR, hubBack); canvas.drawCircle(m, m, hubR, hub)
+            small.textSize = hubR * 0.3f
+            canvas.drawText("pinch here", m, m - small.textSize * 0.15f, small)
+            canvas.drawText("to close", m, m + small.textSize * 1.05f, small)
+            words.textSize = r * 0.26f
+            icon.strokeWidth = r * 0.07f
+            for (i in 0 until 6) {
+                val a = Math.toRadians(i * 60.0)
+                val x = m + ringR * Math.sin(a).toFloat(); val y = m - ringR * Math.cos(a).toFloat()
+                val on = i == pick
+                val rr = if (on) r * 1.12f else r
+                canvas.drawCircle(x, y, rr, if (on) lit else back)
+                if (on && fill > 0f) {
+                    clip.rewind(); clip.addCircle(x, y, rr, Path.Direction.CW)
+                    canvas.save(); canvas.clipPath(clip)
+                    canvas.drawRect(x - rr, y + rr - 2 * rr * fill, x + rr, y + rr, filling)
+                    canvas.restore()
+                }
+                edge.color = if (on) AMBER else Color.parseColor("#66FFFFFF"); edge.strokeWidth = (if (on) 3f else 2f) * dp
+                canvas.drawCircle(x, y, rr, edge)
+                val ink = if (on) AMBER else Color.parseColor("#F2EAD8")
+                icon.color = ink; words.color = Color.parseColor("#F2EAD8")
+                draw(canvas, i, x, y - r * 0.2f, r * 0.42f)
+                canvas.drawText(GestureEngine.MENU_WORDS[i], x, y + r * 0.52f, words)
+            }
+        }
+
+        /** The entry's picture, in a 24 by 24 box scaled to [s] across, its middle at [x], [y]. */
+        private fun draw(canvas: Canvas, i: Int, x: Float, y: Float, s: Float) {
+            val k = s / 12f
+            fun X(v: Float) = x + (v - 12f) * k
+            fun Y(v: Float) = y + (v - 12f) * k
+            p.rewind()
+            fun speaker() { p.moveTo(X(3f), Y(9f)); p.lineTo(X(3f), Y(15f)); p.lineTo(X(7f), Y(15f)); p.lineTo(X(12f), Y(19f)); p.lineTo(X(12f), Y(5f)); p.lineTo(X(7f), Y(9f)); p.close() }
+            when (GestureEngine.MENU[i]) {
+                "home" -> { p.moveTo(X(4f), Y(11f)); p.lineTo(X(12f), Y(4f)); p.lineTo(X(20f), Y(11f)); p.lineTo(X(20f), Y(20f)); p.lineTo(X(15f), Y(20f)); p.lineTo(X(15f), Y(14f)); p.lineTo(X(9f), Y(14f)); p.lineTo(X(9f), Y(20f)); p.lineTo(X(4f), Y(20f)); p.close() }
+                "back" -> {
+                    p.moveTo(X(9f), Y(5f)); p.lineTo(X(4f), Y(10f)); p.lineTo(X(9f), Y(15f))
+                    p.moveTo(X(4f), Y(10f)); p.lineTo(X(15f), Y(10f))
+                    p.arcTo(X(10f), Y(10f), X(20f), Y(20f), -90f, 180f, false); p.lineTo(X(12f), Y(20f))
+                }
+                "play_pause" -> { p.moveTo(X(4f), Y(5f)); p.lineTo(X(13f), Y(12f)); p.lineTo(X(4f), Y(19f)); p.close(); p.moveTo(X(17f), Y(5f)); p.lineTo(X(17f), Y(19f)); p.moveTo(X(21f), Y(5f)); p.lineTo(X(21f), Y(19f)) }
+                "volume_up" -> { speaker(); p.moveTo(X(16f), Y(12f)); p.lineTo(X(22f), Y(12f)); p.moveTo(X(19f), Y(9f)); p.lineTo(X(19f), Y(15f)) }
+                "volume_down" -> { speaker(); p.moveTo(X(16f), Y(12f)); p.lineTo(X(22f), Y(12f)) }
+                "mute" -> { speaker(); p.moveTo(X(16f), Y(9f)); p.lineTo(X(22f), Y(15f)); p.moveTo(X(22f), Y(9f)); p.lineTo(X(16f), Y(15f)) }
+            }
+            canvas.drawPath(p, icon)
         }
     }
 
