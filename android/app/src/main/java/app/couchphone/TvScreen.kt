@@ -14,10 +14,10 @@ import org.json.JSONObject
 /**
  * The picture on the TV and the phone's own screen while DeX is on.
  *
- *  - The phone's own screen stays a normal phone screen while the TV shows Couch Phone. Its lock
- *    button only darkens (and locks) the phone: Android puts the whole phone to sleep on that press,
- *    TV included, so the phone is woken at once and only its own panel is powered off
- *    (RootInput.phonePanel). The next press lights it again. "Phone screen: Off" in the remote starts
+ *  - The phone's own screen stays a normal phone screen while the TV shows Couch Phone, under
+ *    Couch Phone's own lock screen (PhoneLock: black, dimmest, slide to use the phone). The lock
+ *    button brings that lock screen back: Android puts the whole phone to sleep on that press, TV
+ *    included, so the phone is woken at once and the lock screen put on top. "Phone screen: Off" in the remote starts
  *    with the panel dark each time the TV is plugged in. Unplugging the TV turns the panel back on.
  *  - Resolution and text size: `wm size` and `wm density` on the TV's display (root). This is the
  *    size DeX draws at; the signal to the TV stays what the phone and TV agreed on (Android 12 has no
@@ -68,10 +68,11 @@ object TvScreen {
         val why = Root.shOrNull("dumpsys power | grep -m1 -E 'mLast(Global)?SleepReason'", 4000)?.lowercase().orEmpty()
         if (why.isNotBlank() && !why.contains("power")) { Log.i(TAG, "asleep, not by the lock button: ${why.trim()}"); return }
         lastLock = now
-        dark = !dark
-        Log.i(TAG, "lock button: phone screen ${if (dark) "dark" else "lit"}, TV kept on")
-        // Waking lights the panel; the screen-on receiver below darkens it again if it should be dark.
+        // The panel stays powered: Couch Phone's own lock screen (black, dimmest, slide to get the phone back) goes on top.
+        dark = false
+        Log.i(TAG, "lock button: phone lock screen shown, TV kept on")
         Root.shOrNull("input keyevent KEYCODE_WAKEUP")
+        PhoneLock.show()
     }
 
     private val screenOff = object : BroadcastReceiver() {
@@ -96,22 +97,36 @@ object TvScreen {
     private val listener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {
             // DeX takes a few seconds to set up its desktop.
-            main.postDelayed({ if (Dex.tvDisplay() == id) Thread { runCatching { restorePicture(id) }; dark = phoneOffWanted; applyPhone() }.start() }, 5000)
+            main.postDelayed({ if (Dex.tvDisplay() == id) { tvCame(); Thread { runCatching { restorePicture(id) }; dark = phoneOffWanted; applyPhone() }.start() } }, 5000)
             main.removeCallbacks(keepOff); main.postDelayed(keepOff, 8000)
         }
         override fun onDisplayRemoved(id: Int) {
             main.removeCallbacks(keepOff)
             if (Dex.tvDisplay() == null) { tvOff = false; removeBlackout(); main.removeCallbacks(sleeper); sleepEnds = 0L }
             if (Dex.tvDisplay() == null) Thread { dark = false; applyPhone() }.start()   // the TV is gone: phone screen back on
+            // (the answer to "is there a TV" is remembered for a second: ask again after that)
+            main.postDelayed({ if (Dex.tvDisplay() == null) tvWent() }, 1300)
         }
         override fun onDisplayChanged(id: Int) {}
+    }
+
+    /** The TV was plugged in: the hand remote's camera may start, and the phone gets its lock screen. */
+    private fun tvCame() {
+        app.couchphone.gesture.Gestures.apply()
+        if (PhoneLock.onTv) PhoneLock.show()
+    }
+
+    /** The TV was unplugged: nothing of Couch Phone's keeps running that is only for the TV, the camera first of all. */
+    private fun tvWent() {
+        PhoneLock.hide()
+        app.couchphone.gesture.Gestures.apply()
     }
 
     fun watch() {
         dm.registerDisplayListener(listener, main)
         ctx.registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
         ctx.registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
-        Dex.tvDisplay()?.let { id -> main.postDelayed({ Thread { runCatching { restorePicture(id) }; dark = phoneOffWanted; applyPhone() }.start() }, 4000); main.postDelayed(keepOff, 8000) }
+        Dex.tvDisplay()?.let { id -> main.postDelayed({ tvCame(); Thread { runCatching { restorePicture(id) }; dark = phoneOffWanted; applyPhone() }.start() }, 4000); main.postDelayed(keepOff, 8000) }
     }
 
     // ---------------------------------------------------------------- the TV "off" (the remote's power button)
@@ -195,7 +210,7 @@ object TvScreen {
 
     /** What the TV shows now, and the choices. */
     fun describe(): JSONObject {
-        val o = JSONObject().put("phone_screen_off", phoneOffWanted).put("lock_phone_only", lockPhoneOnly).put("phone_dark", dark)
+        val o = JSONObject().put("phone_screen_off", phoneOffWanted).put("lock_phone_only", lockPhoneOnly).put("phone_dark", dark).put("phone_lock_on_tv", PhoneLock.onTv).put("phone_locked", PhoneLock.shown)
             .put("browser_dpad", Store.str("browser_dpad", "pointer"))
         val d = Dex.tvDisplay() ?: return o.put("tv", false)
         o.put("tv", true)
@@ -226,6 +241,8 @@ object TvScreen {
 
     /** {"size": "1920x1080" | "reset", "density": 160 | "reset", "phone_screen_off": true} */
     fun set(b: JSONObject) {
+        if (b.has("phone_lock_on_tv")) Store.putBool("phone_lock_on_tv", b.optBoolean("phone_lock_on_tv"))
+        if (b.has("phone_locked")) { if (b.optBoolean("phone_locked") && Dex.tvDisplay() != null) PhoneLock.show() else PhoneLock.hide() }
         if (b.has("lock_phone_only")) Store.putBool("lock_phone_only", b.optBoolean("lock_phone_only"))
         if (b.has("phone_screen_off")) {
             Store.putBool("phone_dark_on_tv", b.optBoolean("phone_screen_off"))

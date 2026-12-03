@@ -58,6 +58,7 @@
   <h2>The phone's own screen</h2>
   <p>While the TV shows Couch Phone, the phone stays a normal phone. Its lock button darkens and locks only the phone; press it again to light the phone. If the phone's screen is black or stuck, the button below lights it and puts its normal home screen in front. The TV is left alone.</p>
   <button id="lockonly">Lock button</button>
+  <button id="lockstart">Phone lock screen</button>
   <button id="darkstart">When the TV is plugged in</button>
   <button id="phone">Show the phone's home screen</button>
   <button id="tv">Open Couch Phone on the TV</button>
@@ -120,12 +121,14 @@
   var disp = null;
   function paintDisp(j) {
     disp = j;
-    $('lockonly').textContent = 'Lock button: ' + (j.lock_phone_only ? 'darkens only the phone, the TV keeps going' : 'puts the phone and the TV to sleep');
+    $('lockonly').textContent = 'Lock button: ' + (j.lock_phone_only ? 'shows the dim lock screen on the phone (slide to use the phone), the TV keeps going' : 'puts the phone and the TV to sleep');
+    $('lockstart').textContent = 'When the TV is plugged in: the phone ' + (j.phone_lock_on_tv ? 'shows its dim lock screen (slide to use the phone)' : 'stays as it is');
     $('darkstart').textContent = 'When the TV is plugged in: phone screen ' + (j.phone_screen_off ? 'goes dark (lock button lights it)' : 'stays on');
   }
   function loadDisp() { return call('GET', '/api/display').then(function (j) { if (j.ok) paintDisp(j); }).catch(function () {}); }
   function saveDisp(body) { return call('POST', '/api/display', body).then(function (j) { if (j.ok) paintDisp(j); else note(j.error); }).catch(function () { note('Can’t reach the phone at the TV.'); }); }
   $('lockonly').onclick = function () { if (disp) saveDisp({ lock_phone_only: !disp.lock_phone_only }); };
+  $('lockstart').onclick = function () { if (disp) saveDisp({ phone_lock_on_tv: !disp.phone_lock_on_tv }); };
   $('darkstart').onclick = function () { if (disp) saveDisp({ phone_screen_off: !disp.phone_screen_off }); };
   loadDisp();
 

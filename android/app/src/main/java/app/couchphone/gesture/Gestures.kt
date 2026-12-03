@@ -66,8 +66,10 @@ object Gestures : GestureOut {
         engine.dwellOn = Store.bool("gest_dwell", true)
         refreshDisplay()
         val cam = camera ?: return
-        if (on || cam.onPreview != null) cam.start() else { cam.stop(); overlay?.remove() }
-        if (!on) overlay?.remove()
+        // Only with a TV plugged in: with none there is nothing to point at, and the camera must not run on.
+        val wanted = on && Dex.tvDisplay() != null
+        if (wanted || cam.onPreview != null) cam.start() else cam.stop()
+        if (!wanted) overlay?.remove()
     }
 
     fun setOn(v: Boolean) {
@@ -130,6 +132,7 @@ object Gestures : GestureOut {
     fun summary(): String {
         if (!on) return "Hand gestures: off."
         val cam = camera?.state ?: "off"
+        if (Dex.tvDisplay() == null) return "Hand gestures: on. The camera is off until a TV is plugged in."
         if (cam != "on") return "Hand gestures: on. Camera: $cam"
         val looks = " The camera sees ${camera?.fps ?: 0} pictures a second (hand model: ${camera?.model})."
         val what = when (engine.mode) { Mode.AWAKE -> "awake"; Mode.LOCKED -> "locked (hold a fist for a second to unlock)"; Mode.ASLEEP -> "asleep (wave to wake)" }

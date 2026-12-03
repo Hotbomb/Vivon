@@ -51,6 +51,7 @@ object Phone {
      * front. Root does it even while this app is in the background. Returns what happened.
      */
     fun rescue(c: Context): String {
+        runCatching { PhoneLock.hide() }
         runCatching { TvScreen.lightPhone() }
         val comp = launcher(c) ?: return "The phone's screen is lit. This phone has no other home app to show."
         if (Root.available == true) {

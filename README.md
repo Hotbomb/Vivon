@@ -123,16 +123,17 @@ same after 15 to 90 minutes.
 **Battery:** the phone's battery shows in the top right corner of the TV home (green while it
 charges, red when low).
 
-**The phone's own screen** stays a normal phone screen while the TV shows Couch Phone: you can
-unlock it, open the quick panel, change the sound output, use any app. Its **lock button darkens
-and locks only the phone**; the TV keeps going (the picture may blink once). Press the lock button
-again to light the phone. Android itself puts the whole phone to sleep on that press, TV included,
-so Couch Phone wakes it at once and powers off only the phone's own panel (needs root). If the TV
-shows a lock screen after the press, set the phone's screen lock to Swipe or None. Apps that were
-open on the phone move to the TV when you open them from the home.
+**The phone's own screen** gets Couch Phone's own lock screen while the TV is plugged in: black,
+at the lowest brightness, taking every touch, with a slider. **Slide it to use the phone** as
+normal (quick panel, sound output, any app). The phone's **lock button** brings the lock screen
+back; the TV keeps going (the picture may blink once). Android itself puts the whole phone to
+sleep on that press, TV included, so Couch Phone wakes it at once and puts its lock screen on top
+(needs root). If the TV shows Android's lock screen after the press, set the phone's screen lock to
+Swipe or None. Unplugging the TV takes the lock screen away, and **stops the hand remote's
+camera**: it only runs while a TV is plugged in.
 
 If you would rather have the phone's screen dark from the moment the TV is plugged in, choose
-**Phone screen: Off** under TV screen on the remote; the lock button still lights it.
+**Phone screen: Off** under TV screen on the remote.
 
 **Tools page:** `http://<the S10e's address>:5400/tools` on your other phone has the hand gesture
 switches, the lock button switch, **Show the phone's home screen** (lights a black or stuck phone
