@@ -262,6 +262,23 @@ class GestureEngineTest {
         assertEquals("Unlocked", out.said.last())
     }
 
+    @Test fun leftAloneItLocksInsteadOfSleeping() {
+        engine.lockWhenIdle = true
+        show(Shape.OPEN, 300)
+        assertEquals("starts locked", Mode.LOCKED, engine.mode)
+        wave(1600)
+        assertEquals("a wave does not unlock", Mode.LOCKED, engine.mode)
+        show(Shape.FIST, 1300)
+        assertEquals(Mode.AWAKE, engine.mode)
+        show(null, 400); show(Shape.POINT, 15_000)
+        assertEquals("in use: stays on", Mode.AWAKE, engine.mode)
+        show(null, 21_000)
+        assertEquals(Mode.LOCKED, engine.mode)
+        assertEquals("Locked", out.said.last())
+        show(Shape.PINCH, 600); show(Shape.OPEN, 3000)
+        assertTrue(out.clicks.isEmpty() && out.keys.isEmpty())
+    }
+
     @Test fun fistLocksFromAsleepToo() {
         show(Shape.FIST, 1500)
         assertEquals(Mode.LOCKED, engine.mode)

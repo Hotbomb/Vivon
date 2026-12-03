@@ -58,6 +58,7 @@ object Gestures : GestureOut {
         engine.swipeOn = Store.bool("gest_swipe", true)
         engine.palmOn = Store.bool("gest_palm", true)
         engine.fistOn = Store.bool("gest_fist", true)
+        engine.lockWhenIdle = true
         refreshDisplay()
         val cam = camera ?: return
         if (on || cam.onPreview != null) cam.start() else { cam.stop(); overlay?.remove() }
@@ -116,7 +117,7 @@ object Gestures : GestureOut {
         val cam = camera?.state ?: "off"
         if (cam != "on") return "Hand gestures: on. Camera: $cam"
         val looks = " The camera sees ${camera?.fps ?: 0} pictures a second."
-        val what = when (engine.mode) { Mode.AWAKE -> "awake"; Mode.LOCKED -> "locked (hold a fist to unlock)"; Mode.ASLEEP -> "asleep (wave to wake)" }
+        val what = when (engine.mode) { Mode.AWAKE -> "awake"; Mode.LOCKED -> "locked (hold a fist for a second to unlock)"; Mode.ASLEEP -> "asleep (wave to wake)" }
         return "Hand gestures: on, $what.$looks" + ((overlay?.error ?: inputError)?.let { "\n$it" } ?: "")
     }
 
@@ -168,6 +169,7 @@ object Gestures : GestureOut {
     }
 
     override fun state(mode: Mode, hint: Hint, progress: Float) {
+        if (mode == Mode.LOCKED && this.mode != Mode.LOCKED) { lockedAt = SystemClock.uptimeMillis(); main.postDelayed(showAgain, LOCK_NOTE_MS + 50) }
         this.mode = mode; this.hint = hint; this.progress = progress
         show()
     }
@@ -183,15 +185,19 @@ object Gestures : GestureOut {
             hint == Hint.HOLD_PAUSE -> o.badge(displayId, "Hold to play or pause", Overlay.AMBER, progress)
             hint == Hint.HOLD_LOCK -> o.badge(displayId, "Hold to lock", Overlay.RED, progress)
             hint == Hint.HOLD_UNLOCK -> o.badge(displayId, "Hold to unlock", Overlay.GREEN, progress)
-            word != null -> o.badge(displayId, word, if (word == "Locked") Overlay.RED else Overlay.AMBER, 0f)
+            // Just locked, or a hand is up while locked: say how to unlock. Otherwise nothing is drawn on the TV.
+            mode == Mode.LOCKED && (hint == Hint.LOCKED_HAND || SystemClock.uptimeMillis() - lockedAt < LOCK_NOTE_MS) ->
+                o.badge(displayId, "Hand remote locked. Hold a fist to unlock", Overlay.RED, 0f)
+            word != null -> o.badge(displayId, word, Overlay.AMBER, 0f)
             mode == Mode.AWAKE -> o.badge(displayId, "Hand remote on", Overlay.GREEN, 0f)
-            mode == Mode.LOCKED && hint == Hint.LOCKED_HAND -> o.badge(displayId, "Locked. Hold a fist to unlock", Overlay.RED, 0f)
             mode == Mode.ASLEEP && hint == Hint.WAVE -> o.badge(displayId, "Wave to wake", Overlay.GREY, 0f)
             else -> o.badge(displayId, null, 0, 0f)
         }
     }
 
     private const val SAY_MS = 1400L
+    private const val LOCK_NOTE_MS = 5000L
+    @Volatile private var lockedAt = 0L
     /** Pointer pixels of drag per click of the wheel. */
     private const val WHEEL_PX = 45f
 }

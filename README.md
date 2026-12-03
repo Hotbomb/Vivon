@@ -146,16 +146,16 @@ is allowed by itself; without it, tap **Camera check** once and allow the camera
 
 | Do this | It does |
 | --- | --- |
-| Wave an open hand side to side | Wakes the hand remote (a badge shows top right on the TV) |
+| Fist, held still for a second | Unlocks the hand remote (a badge shows top right on the TV) |
 | Index finger up, move it | The pointer follows your fingertip |
 | Pinch thumb and index finger, then let go | Clicks where the pointer is |
 | Hold the pinch and move your hand | Scrolls lists and pages |
 | Open hand, swipe to the left | Back |
 | Open hand, held still for two seconds | Play / Pause |
-| Fist, held still for a second | Locks the hand remote; the same again unlocks it |
+| Fist, held still again | Locks it |
 
-It falls asleep after 10 seconds with no hand in view, so nothing happens by accident; wave to wake
-it again.
+Left alone for 20 seconds it locks itself, so nothing happens by accident while you use the phone
+remote. A small badge says so for a few seconds, and again whenever you hold a hand up.
 
 **Where to put the phone:** on a stand right under or beside the TV, upright or on its side, the
 **front camera facing the couch**, about chest to head height, 1.5 to 3 metres from you. Keep some

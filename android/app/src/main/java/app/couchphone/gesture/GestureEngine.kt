@@ -52,6 +52,8 @@ class GestureEngine(private val out: GestureOut) {
     @Volatile var swipeOn = true
     @Volatile var palmOn = true
     @Volatile var fistOn = true
+    /** Left alone, the remote locks (a held fist unlocks) instead of falling asleep (a wave wakes). */
+    @Volatile var lockWhenIdle = false
     @Volatile var screenW = 1920
     @Volatile var screenH = 1080
 
@@ -127,13 +129,17 @@ class GestureEngine(private val out: GestureOut) {
             stable = Pose.OTHER; lastRaw = Pose.OTHER; rawCount = 0; pinchLatch = false; following = false; last = null
         }
 
+        if (mode == Mode.ASLEEP && lockWhenIdle && fistOn) mode = Mode.LOCKED
         val held = holds(t, hand)
         when (mode) {
             Mode.ASLEEP -> wave(t, hand, r)
             Mode.AWAKE -> {
                 point(t, hand, r)
                 swipe(t, hand, r)
-                if (!touching && t - lastIntent > SLEEP_MS) { mode = Mode.ASLEEP; resetWave(); following = false }
+                if (!touching && t - lastIntent > (if (lockWhenIdle && fistOn) LOCK_MS else SLEEP_MS)) {
+                    following = false; resetWave(); trail.clear(); swipeT = -1
+                    if (lockWhenIdle && fistOn) { mode = Mode.LOCKED; out.say("Locked") } else mode = Mode.ASLEEP
+                }
             }
             Mode.LOCKED -> {}
         }
@@ -347,6 +353,7 @@ class GestureEngine(private val out: GestureOut) {
         const val NEW_HAND_MS = 500L      // no hand for this long: the next one is a new hand
         const val LOST_MS = 400L          // no hand for this long ends a press and forgets the shape
         const val SLEEP_MS = 10_000L      // awake with no hand up for this long: asleep
+        const val LOCK_MS = 20_000L       // or, when it locks instead: locked
         const val AFTER_WAKE_MS = 1500L   // just woken: the tail of the wave is not a swipe or a hold
         const val POINTER_HIDE_MS = 4000L
         const val ARM_MS = 700L           // a pinch presses only this soon after pointing

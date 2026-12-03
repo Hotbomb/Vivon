@@ -64,6 +64,8 @@ class Overlay(private val app: Context) {
         val want = if (visible) View.VISIBLE else View.INVISIBLE
         if (v.visibility != want) {
             v.visibility = want
+            // No pointer: its window goes too, so nothing of ours lies over the picture.
+            cursorHolder?.visibility = if (visible) View.VISIBLE else View.GONE
             // Appearing: start where it is, not gliding in from where it was last time.
             if (visible) { cx = x; cy = y; v.translationX = x; v.translationY = y }
         }
@@ -107,7 +109,7 @@ class Overlay(private val app: Context) {
 
             val cv = Cursor(c, dp).apply { visibility = View.INVISIBLE }
             val cs = (CURSOR_DP * dp).toInt()
-            val holder = FrameLayout(c).apply { clipChildren = false; addView(cv, FrameLayout.LayoutParams(cs, cs)) }
+            val holder = FrameLayout(c).apply { clipChildren = false; visibility = View.GONE; addView(cv, FrameLayout.LayoutParams(cs, cs)) }
             val clp = params(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT).apply { gravity = Gravity.TOP or Gravity.START; title = "Couch Phone pointer" }
             w.addView(holder, clp)
 
