@@ -122,16 +122,18 @@ class FramesTest {
         assertTrue("a new square around the hand", b !== a && b.left > a.left)
     }
 
-    @Test fun onlyThePersonWhoUnlockedIsFollowed() {
+    @Test fun onlyTheHandThatUnlockedIsFollowed() {
         val o = Owner()
         fun hand(x: Float, y: Float, size: Float) = FakeHand.make(x, y, size, FakeHand.Shape.POINT)
-        assertTrue("locked: anyone may try", o.accepts(hand(400f, 700f, 50f), false))
-        assertTrue(o.accepts(hand(1500f, 700f, 80f), false))                 // this one unlocks
-        assertTrue("the same hand moving", o.accepts(hand(1600f, 600f, 82f), true))
-        assertFalse("someone across the room", o.accepts(hand(400f, 700f, 80f), true))
-        assertFalse("someone much nearer the camera", o.accepts(hand(1600f, 650f, 170f), true))
-        assertTrue("hand lowered and raised again nearby", o.accepts(hand(1300f, 900f, 78f), true))
-        assertTrue("locked again: the other person can take over", o.accepts(hand(400f, 700f, 50f), false))
-        assertTrue(o.accepts(hand(420f, 690f, 50f), true))
+        assertTrue("locked: any hand may try", o.accepts(hand(400f, 700f, 50f), false, 0))
+        assertTrue(o.accepts(hand(1500f, 700f, 80f), false, 100))                // this one unlocks
+        assertTrue("the same hand moving", o.accepts(hand(1600f, 600f, 82f), true, 133))
+        assertFalse("someone across the room", o.accepts(hand(400f, 700f, 80f), true, 166))
+        assertFalse("a foot nearer the camera", o.accepts(hand(1600f, 650f, 150f), true, 200))
+        assertFalse("another hand an arm away, the same moment", o.accepts(hand(1600f + 5 * 82f, 600f, 82f), true, 233))
+        assertTrue("still the owner", o.accepts(hand(1620f, 610f, 82f), true, 266))
+        assertTrue("lowered, and raised again nearby two seconds later", o.accepts(hand(1620f - 4 * 82f, 800f, 80f), true, 2300))
+        assertTrue("locked again: another hand can take over", o.accepts(hand(400f, 700f, 50f), false, 30_000))
+        assertTrue(o.accepts(hand(420f, 690f, 50f), true, 30_033))
     }
 }

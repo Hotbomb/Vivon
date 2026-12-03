@@ -82,7 +82,7 @@ class HandCamera(private val ctx: Context, private val engine: GestureEngine) {
         }
     }
 
-    fun start() = h.post { if (!running) { running = true; runCatching { turn.enable() }; open() } }
+    fun start() = h.post { runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }; if (!running) { running = true; runCatching { turn.enable() }; open() } }
     fun stop() = h.post { running = false; runCatching { turn.disable() }; close(); state = "off" }
     /** After a setting changed (which camera): open again. */
     fun restart() = h.post { if (running) { close(); open() } }
@@ -244,7 +244,7 @@ class HandCamera(private val ctx: Context, private val engine: GestureEngine) {
         if (cutOut.size < ow * oh) cutOut = IntArray(ow * oh)
         Frames.cut(yuv, rot, roi.left, roi.top, roi.w, roi.h, cutOut, ow, oh)
         // Someone else's hand while the remote is in use is as good as no hand.
-        val hand = t.find(cutOut, ow, oh, roi)?.takeIf { owner.accepts(it, engine.mode == Mode.AWAKE) }
+        val hand = t.find(cutOut, ow, oh, roi)?.takeIf { owner.accepts(it, engine.mode == Mode.AWAKE, now) }
         if (hand != null) s.found(hand, roi) else s.missed()
         engine.frame(now, hand)
         if (state != "on") state = "on"

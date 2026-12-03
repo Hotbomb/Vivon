@@ -160,31 +160,36 @@ class Search(private val uw: Int, private val uh: Int) {
 }
 
 /**
- * One person at a time. Whoever unlocks the hand remote owns it until it locks again: a hand that
- * turns up somewhere that person could not reach, or is a very different size (someone nearer or
- * further away), is ignored. The owner may lower the hand and raise it again, or use the other one.
+ * One hand at a time. The hand that unlocks the remote with a fist owns it until it locks again.
+ * From then on a hand counts only if it can be that same hand: close to where it was a moment
+ * ago, or, after it was lowered, within reach of where it was, and about the same size in the
+ * picture. Anyone else's hand, a foot, or anything else the hand model takes for a hand, is ignored.
  */
 class Owner {
     private var has = false
     private var x = 0f; private var y = 0f; private var size = 1f
+    private var t = 0L
 
     /** Call for every hand seen. [awake] false: nobody owns the remote, any hand may try to unlock it. */
-    fun accepts(h: Hand, awake: Boolean): Boolean {
+    fun accepts(h: Hand, awake: Boolean, now: Long): Boolean {
         if (awake && has) {
             val dx = h.cx - x; val dy = h.cy - y
-            val far = dx * dx + dy * dy > REACH * size * REACH * size
+            // Seen a moment ago: it cannot have gone far. Lowered and raised again: an arm's swing.
+            val reach = (if (now - t <= SEEN_MS) STEP else REACH) * size
             val ratio = h.size / size
-            if (far || ratio < SMALLER || ratio > BIGGER) return false
+            if (dx * dx + dy * dy > reach * reach || ratio < SMALLER || ratio > BIGGER) return false
         }
-        has = true; x = h.cx; y = h.cy
-        // The size follows slowly, so leaning forward or back is still the same person.
+        has = true; x = h.cx; y = h.cy; t = now
+        // The size follows slowly, so leaning forward or back is still the same hand.
         size = if (awake) size + 0.1f * (h.size - size) else h.size
         return true
     }
 
     companion object {
-        const val REACH = 9f        // palm lengths from where the hand last was: about an arm's reach
-        const val SMALLER = 0.55f
-        const val BIGGER = 1.8f
+        const val SEEN_MS = 500L
+        const val STEP = 3.5f       // palm lengths the hand may jump between two sightings
+        const val REACH = 6f        // palm lengths from where it was last seen, after it was lowered
+        const val SMALLER = 0.65f
+        const val BIGGER = 1.5f
     }
 }

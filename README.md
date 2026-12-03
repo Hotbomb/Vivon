@@ -148,7 +148,8 @@ is allowed by itself; without it, tap **Camera check** once and allow the camera
 | --- | --- |
 | Fist, held still for a second | Unlocks the hand remote (a badge shows top right on the TV) |
 | Index finger up, move it | The pointer follows your fingertip |
-| Pinch thumb and index finger, then let go | Clicks where the pointer is |
+| Pinch thumb and index finger once | The pointer's circle fills, then it clicks (move the pointer away to call it off) |
+| Pinch twice | Clicks at once |
 | Hold the pointer still for 1.5 seconds | Also clicks (a ring fills around the pointer); can be switched off |
 | Hold the pinch and move your hand | Scrolls lists and pages |
 | Open hand, swipe to the left | Back |
@@ -158,8 +159,8 @@ is allowed by itself; without it, tap **Camera check** once and allow the camera
 Left alone for 20 seconds it locks itself, so nothing happens by accident while you use the phone
 remote. A small badge says so for a few seconds, and again whenever you hold a hand up.
 
-**Aim assist:** the pointer locks on to the button, tile or link it is on or right beside, so a
-click lands in the middle of it. It reads where the buttons are from Couch Phone's accessibility
+**Aim assist:** a click made on or right beside a button, tile or link lands in the middle of it.
+The pointer itself always stays where your finger points. It reads where the buttons are from Couch Phone's accessibility
 service (turned on with root), and can be switched off on the tools page. A finger held still
 gives a pointer that stays exactly still.
 
@@ -170,7 +171,7 @@ uses power. Hold your hand up beside your shoulder with the fingers pointing up.
 
 **Camera check** (on the Couch Phone screen) shows what the camera sees with your hand drawn on
 it, the shape it reads, and how big your hand is in the picture. If the picture is sideways or
-upside down, tap **Turn the picture**. To use the front camera instead, tap **Camera**. Only one person is followed at a time: whoever unlocked the hand remote, until it locks again.
+upside down, tap **Turn the picture**. To use the front camera instead, tap **Camera**. Only one hand is followed: the one that unlocked the hand remote with a fist, until it locks again. Other hands, and feet, are ignored.
 
 The pictures are worked on inside the phone, never sent anywhere and never kept. The hand model is
 Google's MediaPipe Hand Landmarker.

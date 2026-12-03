@@ -38,7 +38,9 @@ interface GestureOut {
  *
  *   wave an open hand            wake up
  *   index finger up, move        move the pointer
- *   pinch thumb and index        press when let go (hold and move to scroll)
+ *   pinch thumb and index        the pointer's circle fills, then it presses (move away to call it off)
+ *   pinch twice                  presses at once
+ *   pinch, hold and move         scroll
  *   open hand, swipe left        Back
  *   open hand, held still        Play / Pause
  *   fist, held still             lock, and again to unlock
@@ -87,6 +89,7 @@ class GestureEngine(private val out: GestureOut) {
     private var lastPointerT = -100_000L
     private var dwellT = 0L; private var dwellX = 0f; private var dwellY = 0f; private var dwellDone = true
     private var shownDwell = 0f
+    private var pendOn = false; private var pendT = 0L; private var pendX = 0f; private var pendY = 0f
     private var shownVisible = false; private var shownPressed = false; private var shownX = -1f; private var shownY = -1f
 
     // press
@@ -152,9 +155,10 @@ class GestureEngine(private val out: GestureOut) {
             Mode.ASLEEP -> wave(t, hand, r)
             Mode.AWAKE -> {
                 point(t, hand, r)
+                pending(t, r)
                 swipe(t, hand, r)
                 if (!touching && t - lastIntent > (if (lockWhenIdle && fistOn) LOCK_MS else SLEEP_MS)) {
-                    following = false; resetWave(); trail.clear(); swipeT = -1
+                    following = false; resetWave(); trail.clear(); swipeT = -1; pendOn = false
                     if (lockWhenIdle && fistOn) { mode = Mode.LOCKED; out.say("Locked") } else mode = Mode.ASLEEP
                 }
             }
@@ -263,6 +267,11 @@ class GestureEngine(private val out: GestureOut) {
                 dwellT = t; dwellDone = true
                 // Closing the fingers pulls the fingertip down: press where it pointed a moment before.
                 spots.lastOrNull { t - it.t >= PINCH_REWIND_MS }?.let { px = it.x; py = it.y }
+                if (pendOn) {
+                    // The second pinch of two: press now, where the first one aimed.
+                    pendOn = false; px = pendX; py = pendY
+                    out.click(px, py); out.say("Click")
+                } else { pendOn = true; pendT = t; pendX = px; pendY = py }
             } else if (stable != Pose.PINCH) {
                 if (!r.pinched) lastPointT = t
                 move(dx, dy)
@@ -272,20 +281,29 @@ class GestureEngine(private val out: GestureOut) {
                 while (spots.size > 1 && t - spots.first().t > 900) spots.removeFirst()
             }
         } else if (stable != Pose.PINCH) {
-            val wasDrag = dragging
             touching = false; dragging = false; lastTouchEnd = t; lastPointT = t
             // Fresh start for the fingertip, so opening the fingers does not kick the pointer.
             fx.reset(); fy.reset(); ax = fx.filter(hand.x(8), t, sRef); ay = fy.filter(hand.y(8), t, sRef)
             spots.clear()
             dwellT = t; dwellX = px; dwellY = py; dwellDone = true
-            if (!wasDrag) { out.click(px, py); out.say("Click") }
         } else if (!dragging) {
             // A pinch stays a clean press until the hand has really moved: then it scrolls.
             val mx = bx - pinchAx; val my = by - pinchAy
-            if (sqrt(mx * mx + my * my) > DRAG_START * sRef) dragging = true
+            if (sqrt(mx * mx + my * my) > DRAG_START * sRef) { dragging = true; pendOn = false }
         } else if (hx != 0f || hy != 0f) {
             out.scroll(px, py, hx, hy)
         }
+    }
+
+    /** One pinch: the circle fills and then it presses, unless the pointer is taken away or the hand goes. */
+    private fun pending(t: Long, r: Reading?) {
+        if (!pendOn) return
+        val room = PINCH_CANCEL * screenW
+        val ddx = px - pendX; val ddy = py - pendY
+        // Fingers closing for a second pinch drag the fingertip, and the pointer with it: that is not "moving away".
+        val closing = touching || r?.pinched == true
+        if (t - lastHandT > LOST_MS || (!closing && ddx * ddx + ddy * ddy > room * room)) { pendOn = false; return }
+        if (t - pendT >= PINCH_FILL_MS) { pendOn = false; dwellT = t; dwellDone = true; out.click(pendX, pendY); out.say("Click") }
     }
 
     /** Hold-still press: the pointer kept inside a small circle for long enough presses once. */
@@ -308,7 +326,8 @@ class GestureEngine(private val out: GestureOut) {
 
     private fun showPointer(t: Long) {
         val visible = mode == Mode.AWAKE && px >= 0f && t - lastPointerT < POINTER_HIDE_MS
-        val d = if (visible && t - lastPointerT < 200) (dwellProgress(t) * 16).toInt() / 16f else 0f
+        val fill = if (pendOn) ((t - pendT).toFloat() / PINCH_FILL_MS).coerceIn(0.05f, 1f) else if (t - lastPointerT < 200) dwellProgress(t) else 0f
+        val d = if (visible) (fill * 20).toInt() / 20f else 0f
         if (visible != shownVisible || touching != shownPressed || d != shownDwell || (visible && (px != shownX || py != shownY))) {
             shownVisible = visible; shownPressed = touching; shownX = px; shownY = py; shownDwell = d
             out.pointer(px, py, visible, touching, d)
@@ -372,7 +391,7 @@ class GestureEngine(private val out: GestureOut) {
     }
 
     private fun toggleLock(t: Long) {
-        touching = false; dragging = false
+        touching = false; dragging = false; pendOn = false
         if (mode == Mode.LOCKED) wake(t, "Unlocked")
         else { mode = Mode.LOCKED; following = false; trail.clear(); swipeT = -1; resetWave(); out.say("Locked") }
     }
@@ -418,7 +437,9 @@ class GestureEngine(private val out: GestureOut) {
         const val APART_MS = 2500L        // ...this recently
         const val REST_SPEED = 0.25f      // palm lengths a second: slower than this...
         const val REST_AFTER_MS = 180L    // ...for this long, and the pointer rests
-        const val REST_ROOM = 0.07f       // palm lengths the fingertip must leave the spot by to move it again
+        const val PINCH_FILL_MS = 900L    // one pinch presses after this long; a second pinch inside it presses at once
+        const val PINCH_CANCEL = 0.06f    // of the screen's width: moving the pointer this far calls the press off
+        const val REST_ROOM = 0.05f       // palm lengths the fingertip must leave the spot by to move it again
         const val DWELL_MS = 1500L        // holding the pointer still this long presses
         const val DWELL_SHOW_MS = 500L
         const val DWELL_ROOM = 0.012f     // "still" is within this much of the screen's width

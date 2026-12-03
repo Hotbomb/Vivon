@@ -140,12 +140,10 @@ object Gestures : GestureOut {
 
     override fun pointer(x0: Float, y0: Float, visible: Boolean, pressed: Boolean, dwell: Float) {
         if (!on) return
-        var x = x0; var y = y0
-        if (visible && Store.bool("gest_aim", true)) {
-            Aim.refresh(displayId)
-            // Not while scrolling: the pointer stays where the pinch began.
-            if (!pressed) aimed(x0, y0)?.let { x = it[0]; y = it[1] }
-        }
+        val x = x0; val y = y0
+        // Aim assist only moves the press (see click), never the pointer: a pointer that jumps from
+        // button to button by itself is hard to steer.
+        if (visible && Store.bool("gest_aim", true)) Aim.refresh(displayId)
         if (visible && SystemClock.uptimeMillis() - displayChecked > 2000) refreshDisplay()
         // One pointer on the TV at a time: the remote's own pointer (Cursor.kt) steps aside.
         if (visible && !pointing) runCatching { Cursor.handle(JSONObject().put("show", false)) }
@@ -193,11 +191,26 @@ object Gestures : GestureOut {
 
     override fun state(mode: Mode, hint: Hint, progress: Float) {
         if (mode == Mode.LOCKED && this.mode != Mode.LOCKED) { lockedAt = SystemClock.uptimeMillis(); main.postDelayed(showAgain, LOCK_NOTE_MS + 50) }
+        if (mode == Mode.AWAKE && this.mode != Mode.AWAKE) { main.removeCallbacks(hurry); main.post(hurry) }
         this.mode = mode; this.hint = hint; this.progress = progress
         show()
     }
 
     private val showAgain = Runnable { show() }
+
+    /**
+     * While the hand remote is in use, Couch Phone is treated like the app in front (root): Android
+     * otherwise keeps a background app on the slow processor cores, which is what makes the pointer
+     * late. Android puts it back by itself now and then, so this is done again every half minute.
+     */
+    private val hurry = object : Runnable {
+        override fun run() {
+            if (!on || mode != Mode.AWAKE || Root.available != true) return
+            val pid = android.os.Process.myPid()
+            Thread { Root.shOrNull("for f in /dev/cpuset/top-app/cgroup.procs /dev/stune/top-app/cgroup.procs /dev/cpuctl/top-app/cgroup.procs; do [ -e \$f ] && echo $pid > \$f; done 2>/dev/null") }.start()
+            main.postDelayed(this, 30_000)
+        }
+    }
 
     /** The badge: a hold in progress first, then the word just said, then the mode. Nothing while asleep with no hand up. */
     private fun show() {

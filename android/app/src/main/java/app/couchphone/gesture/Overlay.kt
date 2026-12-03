@@ -42,6 +42,7 @@ class Overlay(private val app: Context) {
     private var seenAt = 0L
     private var maxX = 10_000f; private var maxY = 10_000f
     private var lastFrame = 0L
+    private var half = 0f          // half the pointer's size: it is drawn centred on the spot
     private var gliding = false
     private val glide = object : Choreographer.FrameCallback {
         override fun doFrame(now: Long) {
@@ -49,15 +50,13 @@ class Overlay(private val app: Context) {
             if (v == null || v.visibility != View.VISIBLE) { gliding = false; return }
             val dt = if (lastFrame == 0L) 0.016f else ((now - lastFrame) / 1e9f).coerceIn(0.001f, 0.1f)
             lastFrame = now
-            // Between two sightings of the hand the arrow carries on the way it was going, for at most
-            // a sighting and a half, so it is where the finger is now and not where it was.
-            val ahead = ((now / 1_000_000 - seenAt) / 1000f + LEAD_S).coerceIn(0f, AHEAD_MAX_S)
-            val gx = (tx + vx * ahead).coerceIn(0f, maxX); val gy = (ty + vy * ahead).coerceIn(0f, maxY)
+            // Straight to where the finger was last seen: guessing ahead made it overshoot and wobble.
+            val gx = tx; val gy = ty
             val k = 1f - exp(-dt / GLIDE_S)
             cx += (gx - cx) * k; cy += (gy - cy) * k
-            v.translationX = cx; v.translationY = cy
-            val still = vx == 0f && vy == 0f && abs(tx - cx) < 0.5f && abs(ty - cy) < 0.5f
-            if (still || now / 1_000_000 - seenAt > 400) { gliding = false; lastFrame = 0L } else Choreographer.getInstance().postFrameCallback(this)
+            v.translationX = cx - half; v.translationY = cy - half
+            if (abs(tx - cx) < 0.5f && abs(ty - cy) < 0.5f) { cx = tx; cy = ty; v.translationX = cx - half; v.translationY = cy - half }
+            if (cx == tx && cy == ty) { gliding = false; lastFrame = 0L } else Choreographer.getInstance().postFrameCallback(this)
         }
     }
     private var badge: Badge? = null
@@ -74,18 +73,9 @@ class Overlay(private val app: Context) {
             // No pointer: its window goes too, so nothing of ours lies over the picture.
             cursorHolder?.visibility = if (visible) View.VISIBLE else View.GONE
             // Appearing: start where it is, not gliding in from where it was last time.
-            if (visible) { cx = x; cy = y; tx = x; ty = y; vx = 0f; vy = 0f; seenAt = 0L; v.translationX = x; v.translationY = y }
+            if (visible) { cx = x; cy = y; tx = x; ty = y; vx = 0f; vy = 0f; seenAt = 0L; v.translationX = x - half; v.translationY = y - half }
         }
         if (visible) {
-            val now = SystemClock.uptimeMillis()
-            val dt = (now - seenAt) / 1000f
-            if (seenAt != 0L && dt in 0.005f..0.25f && !pressed) {
-                // Smoothed, and nothing for a move too small to mean anything: a still finger gives a still arrow.
-                val nvx = (x - tx) / dt; val nvy = (y - ty) / dt
-                vx += 0.6f * (nvx - vx); vy += 0.6f * (nvy - vy)
-                if (abs(vx) < 40f && abs(vy) < 40f) { vx = 0f; vy = 0f }
-            } else { vx = 0f; vy = 0f }
-            seenAt = now
             tx = x; ty = y
             cursorHolder?.let { if (it.width > 0) { maxX = it.width - 1f; maxY = it.height - 1f } }
             if (!gliding && (cx != tx || cy != ty)) { gliding = true; lastFrame = 0L; Choreographer.getInstance().postFrameCallback(glide) }
@@ -125,7 +115,7 @@ class Overlay(private val app: Context) {
             val dp = c.resources.displayMetrics.density
 
             val cv = Cursor(c, dp).apply { visibility = View.INVISIBLE }
-            val cs = (CURSOR_DP * dp).toInt()
+            val cs = (CURSOR_DP * dp).toInt(); half = cs / 2f
             val holder = FrameLayout(c).apply { clipChildren = false; clipToPadding = false; visibility = View.GONE; addView(cv, FrameLayout.LayoutParams(cs, cs)) }
             val clp = params(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT).apply { gravity = Gravity.TOP or Gravity.START; title = "Couch Phone pointer" }
             w.addView(holder, clp)
@@ -158,29 +148,29 @@ class Overlay(private val app: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
     }
 
-    /** An arrow whose tip is the window's top left corner. Amber while pressing. */
+    /**
+     * A circle with a cross in it, its middle on the spot that gets pressed. The circle fills from
+     * the bottom while a press is on its way (one pinch, or holding still), and is amber while pinched.
+     */
     private class Cursor(c: Context, private val dp: Float) : View(c) {
         var down = false
         var dwell = 0f
-        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f * dp; color = AMBER; strokeCap = Paint.Cap.ROUND }
-        private val ringBack = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f * dp; color = Color.parseColor("#66000000") }
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * dp; color = Color.BLACK; strokeJoin = Paint.Join.ROUND }
-        private val arrow = Path().apply {
-            val u = dp
-            moveTo(1 * u, 1 * u); lineTo(1 * u, 29 * u); lineTo(9 * u, 22 * u); lineTo(15 * u, 35 * u)
-            lineTo(20 * u, 33 * u); lineTo(14 * u, 20 * u); lineTo(24 * u, 20 * u); close()
-        }
+        private val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 6f * dp; color = Color.parseColor("#B3000000") }
+        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f * dp; strokeCap = Paint.Cap.ROUND }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AMBER; alpha = 190 }
+        private val clip = Path()
         override fun onDraw(canvas: Canvas) {
-            fill.color = if (down) AMBER else Color.WHITE
-            canvas.drawPath(arrow, edge)
-            canvas.drawPath(arrow, fill)
-            // Hold-still press: a ring around the tip fills up, then it presses.
+            val m = width / 2f; val r = 17f * dp; val arm = 7f * dp
             if (dwell > 0f) {
-                val r = 22f * dp
-                canvas.drawCircle(dp, dp, r, ringBack)
-                canvas.drawArc(dp - r, dp - r, dp + r, dp + r, -90f, 360f * dwell, false, ring)
+                clip.rewind(); clip.addCircle(m, m, r, Path.Direction.CW)
+                canvas.save(); canvas.clipPath(clip)
+                canvas.drawRect(m - r, m + r - 2 * r * dwell, m + r, m + r, fill)
+                canvas.restore()
             }
+            line.color = if (down) AMBER else Color.WHITE
+            canvas.drawCircle(m, m, r, dark); canvas.drawCircle(m, m, r, line)
+            canvas.drawLine(m - arm, m, m + arm, m, dark); canvas.drawLine(m, m - arm, m, m + arm, dark)
+            canvas.drawLine(m - arm, m, m + arm, m, line); canvas.drawLine(m, m - arm, m, m + arm, line)
         }
     }
 
@@ -213,7 +203,7 @@ class Overlay(private val app: Context) {
     }
 
     companion object {
-        private const val CURSOR_DP = 40
+        private const val CURSOR_DP = 44
         private const val BADGE_W_DP = 420
         private const val BADGE_H_DP = 46
         /** How quickly the arrow catches up with the finger, in seconds: short enough not to feel late. */

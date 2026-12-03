@@ -98,17 +98,38 @@ class GestureEngineTest {
         assertEquals(0f, out.y, 0.01f)
     }
 
-    @Test fun pinchIsOneClickWhenLetGo() {
+    @Test fun onePinchFillsTheCircleThenPresses() {
         wake()
         val x = out.x; val y = out.y
         show(Shape.PINCH, 300)
         assertTrue(out.pressed)
-        assertTrue("nothing until the fingers open", out.clicks.isEmpty())
+        assertTrue("the circle is filling", out.dwell > 0f)
         show(Shape.POINT, 300)
-        assertFalse(out.pressed)
+        assertTrue("not yet", out.clicks.isEmpty())
+        show(Shape.POINT, 700)
         assertEquals(1, out.clicks.size)
         assertEquals("where the pointer was aimed", x, out.clicks[0].first, 1f)
         assertEquals(y, out.clicks[0].second, 1f)
+        show(Shape.POINT, 2000)
+        assertEquals(1, out.clicks.size)
+    }
+
+    @Test fun twoPinchesPressAtOnce() {
+        wake()
+        show(Shape.PINCH, 200); show(Shape.POINT, 200)
+        assertTrue(out.clicks.isEmpty())
+        show(Shape.PINCH, 200)
+        assertEquals("on the second pinch, without waiting", 1, out.clicks.size)
+        show(Shape.POINT, 2000)
+        assertEquals("and only once", 1, out.clicks.size)
+    }
+
+    @Test fun movingAwayCallsThePressOff() {
+        wake()
+        show(Shape.PINCH, 200)
+        show(Shape.POINT, 400, x0 = 600f, x1 = 600f + 1.5f * size)
+        show(Shape.POINT, 1500, x0 = 600f + 1.5f * size)
+        assertTrue(out.clicks.isEmpty())
     }
 
     @Test fun aLongHeldPinchIsStillOneClick() {
@@ -122,7 +143,7 @@ class GestureEngineTest {
     @Test fun shakyPinchIsStillAClick() {
         wake()
         show(Shape.PINCH, 400, x0 = 600f, x1 = 600f + 0.1f * size)    // a centimetre of wobble
-        show(Shape.POINT, 300, x0 = 600f + 0.1f * size)
+        show(Shape.POINT, 900, x0 = 600f + 0.1f * size)
         assertEquals(1, out.clicks.size)
         assertTrue(out.scrolls.isEmpty())
     }
