@@ -149,6 +149,7 @@ is allowed by itself; without it, tap **Camera check** once and allow the camera
 | Fist, held still for a second | Unlocks the hand remote (a badge shows top right on the TV) |
 | Index finger up, move it | The pointer follows your fingertip |
 | Pinch thumb and index finger, then let go | Clicks where the pointer is |
+| Hold the pointer still for 1.5 seconds | Also clicks (a ring fills around the pointer); can be switched off |
 | Hold the pinch and move your hand | Scrolls lists and pages |
 | Open hand, swipe to the left | Back |
 | Open hand, held still for two seconds | Play / Pause |
@@ -156,6 +157,11 @@ is allowed by itself; without it, tap **Camera check** once and allow the camera
 
 Left alone for 20 seconds it locks itself, so nothing happens by accident while you use the phone
 remote. A small badge says so for a few seconds, and again whenever you hold a hand up.
+
+**Aim assist:** the pointer locks on to the button, tile or link it is on or right beside, so a
+click lands in the middle of it. It reads where the buttons are from Couch Phone's accessibility
+service (turned on with root), and can be switched off on the tools page. A finger held still
+gives a pointer that stays exactly still.
 
 **Where to put the phone:** on a stand right under or beside the TV, upright or on its side, the
 **back camera facing the couch**, about chest to head height, 1.5 to 3 metres from you. Keep some

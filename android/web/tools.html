@@ -37,6 +37,8 @@
   <p>Gestures</p>
   <button data-flag="swipe">Swipe left for Back</button>
   <button data-flag="palm">Open hand held still for Play / Pause</button>
+  <button data-flag="dwell">Hold the pointer still for 1.5 seconds to click</button>
+  <button data-flag="aim">Aim assist: the pointer locks on to buttons</button>
   <button data-flag="fist">Fist held still to lock and unlock</button>
   <p>Camera</p>
   <div class="row">
@@ -87,6 +89,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-flag]'), function (b) { b.className = s[b.getAttribute('data-flag')] ? 'on' : ''; });
     $('camera').textContent = s.back_camera ? 'Camera: back' : 'Camera: front';
     $('gpu').textContent = 'Hand model runs on: ' + (s.gpu ? (s.gpu_failed ? 'processor (the graphics chip failed; tap twice to try it again)' : 'graphics chip (faster)') : 'processor');
+    if (s.aim && !s.aim_ready) note('Aim assist is waiting for Couch Phone’s accessibility service (turned on with root when the app starts).');
     $('model').textContent = s.on ? s.fps + ' pictures a second. ' + (s.model || '') : '';
   }
 

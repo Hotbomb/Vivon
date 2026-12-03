@@ -158,6 +158,29 @@ class GestureEngineTest {
         assertTrue(out.x > x + 50f)
     }
 
+    @Test fun aStillFingerGivesAStillPointer() {
+        wake()
+        val x = out.x; val y = out.y
+        // The finger "still": a wobble of two pixels in the picture, for ten seconds, never a real move.
+        for (i in 0 until 300) { engine.frame(t, FakeHand.make(600f + 2f * sin(i * 0.9).toFloat(), 400f + 2f * sin(i * 1.7).toFloat(), size, Shape.POINT)); t += step }
+        assertEquals(x, out.x, 6f); assertEquals(y, out.y, 6f)
+    }
+
+    @Test fun holdingStillPressesOnceWhenTurnedOn() {
+        wake()
+        show(Shape.POINT, 3000)
+        assertTrue("off unless asked for", out.clicks.isEmpty())
+        engine.dwellOn = true
+        show(Shape.POINT, 400, x0 = 600f, x1 = 600f + size)     // move somewhere
+        show(Shape.POINT, 1000, x0 = 600f + size)
+        assertTrue(out.clicks.isEmpty()); assertTrue(out.dwell > 0f)
+        show(Shape.POINT, 4000, x0 = 600f + size)
+        assertEquals("once, however long it is held", 1, out.clicks.size)
+        show(Shape.POINT, 400, x0 = 600f + size, x1 = 600f)     // away and still again: another
+        show(Shape.POINT, 2000, x0 = 600f)
+        assertEquals(2, out.clicks.size)
+    }
+
     @Test fun pinchWithoutPointingFirstDoesNothing() {
         wave(1600)
         show(null, 600)

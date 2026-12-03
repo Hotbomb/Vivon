@@ -16,6 +16,7 @@ import app.couchphone.Root
 import app.couchphone.RootInput
 import app.couchphone.Store
 import app.couchphone.Tv
+import app.couchphone.TypingWatch
 import org.json.JSONObject
 
 /**
@@ -59,6 +60,7 @@ object Gestures : GestureOut {
         engine.palmOn = Store.bool("gest_palm", true)
         engine.fistOn = Store.bool("gest_fist", true)
         engine.lockWhenIdle = true
+        engine.dwellOn = Store.bool("gest_dwell", true)
         refreshDisplay()
         val cam = camera ?: return
         if (on || cam.onPreview != null) cam.start() else { cam.stop(); overlay?.remove() }
@@ -111,6 +113,8 @@ object Gestures : GestureOut {
     fun status(): Map<String, Any?> = mapOf(
         "on" to on, "allowed" to allowed, "camera" to (camera?.state ?: "off"), "fps" to (camera?.fps ?: 0),
         "picture" to camera?.size?.let { "${it.width}x${it.height}" }, "model" to (camera?.model ?: ""),
+        "dwell" to Store.bool("gest_dwell", true), "aim" to Store.bool("gest_aim", true),
+        "aim_ready" to TypingWatch.running, "aim_targets" to Aim.count,
         "gpu" to Store.bool("gest_gpu", true), "gpu_failed" to Store.bool("gest_gpu_bad", false),
         "mode" to engine.mode.name.lowercase(), "shape" to engine.stable.name.lowercase(),
         "speed" to Store.int("gest_speed", 100), "swipe" to Store.bool("gest_swipe", true), "palm" to Store.bool("gest_palm", true),
@@ -130,13 +134,23 @@ object Gestures : GestureOut {
 
     // ---------------------------------------------------------------- what the engine asks for (camera thread)
 
-    override fun pointer(x: Float, y: Float, visible: Boolean, pressed: Boolean) {
+    /** Where the pointer is shown and presses: on the button it is at, with aim assist, else where the finger points. */
+    private fun aimed(x: Float, y: Float): FloatArray? =
+        if (Store.bool("gest_aim", true)) Aim.snap(x, y, engine.screenW, engine.screenH) else null
+
+    override fun pointer(x0: Float, y0: Float, visible: Boolean, pressed: Boolean, dwell: Float) {
         if (!on) return
+        var x = x0; var y = y0
+        if (visible && Store.bool("gest_aim", true)) {
+            Aim.refresh(displayId)
+            // Not while scrolling: the pointer stays where the pinch began.
+            if (!pressed) aimed(x0, y0)?.let { x = it[0]; y = it[1] }
+        }
         if (visible && SystemClock.uptimeMillis() - displayChecked > 2000) refreshDisplay()
         // One pointer on the TV at a time: the remote's own pointer (Cursor.kt) steps aside.
         if (visible && !pointing) runCatching { Cursor.handle(JSONObject().put("show", false)) }
         pointing = visible
-        overlay?.pointer(displayId, x, y, visible, pressed)
+        overlay?.pointer(displayId, x, y, visible, pressed, dwell)
         // The app under the pointer hears a mouse moving, so tiles and buttons light up as it passes.
         if (visible && !pressed && (x.toInt() != hoverX || y.toInt() != hoverY)) {
             hoverX = x.toInt(); hoverY = y.toInt()
@@ -145,9 +159,11 @@ object Gestures : GestureOut {
     }
 
     /** A left mouse click, the same kind the phone remote's pointer makes. */
-    override fun click(x: Float, y: Float) {
+    override fun click(x0: Float, y0: Float) {
         if (!on) return
         val d = displayId
+        val a = aimed(x0, y0)
+        val x = a?.get(0) ?: x0; val y = a?.get(1) ?: y0
         try {
             RootInput.mouseMove(d, x, y)
             RootInput.mouseButton(d, x, y, 1, true)
@@ -196,7 +212,8 @@ object Gestures : GestureOut {
             mode == Mode.LOCKED && (hint == Hint.LOCKED_HAND || SystemClock.uptimeMillis() - lockedAt < LOCK_NOTE_MS) ->
                 o.badge(displayId, "Hand remote locked. Hold a fist to unlock", Overlay.RED, 0f)
             word != null -> o.badge(displayId, word, Overlay.AMBER, 0f)
-            mode == Mode.AWAKE -> o.badge(displayId, "Hand remote on", Overlay.GREEN, 0f)
+            // The number is how many times a second the camera sees the hand: the pointer cannot be smoother than that.
+            mode == Mode.AWAKE -> o.badge(displayId, "Hand remote on  ${camera?.fps ?: 0}/s", Overlay.GREEN, 0f)
             mode == Mode.ASLEEP && hint == Hint.WAVE -> o.badge(displayId, "Wave to wake", Overlay.GREY, 0f)
             else -> o.badge(displayId, null, 0, 0f)
         }

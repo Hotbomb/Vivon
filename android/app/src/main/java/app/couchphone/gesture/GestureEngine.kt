@@ -20,7 +20,8 @@ enum class Hint { NONE, WAVE, HOLD_PAUSE, HOLD_LOCK, HOLD_UNLOCK, LOCKED_HAND }
 /** What the gestures do. The engine only decides; this carries it out. */
 interface GestureOut {
     /** The pointer on the TV, in screen pixels. */
-    fun pointer(x: Float, y: Float, visible: Boolean, pressed: Boolean)
+    /** [dwell] 0 to 1: how far a hold-still press has got (a ring fills around the pointer). */
+    fun pointer(x: Float, y: Float, visible: Boolean, pressed: Boolean, dwell: Float)
     /** A press where the pointer is. */
     fun click(x: Float, y: Float)
     /** A pinch being dragged with the pointer at [x], [y]: the hand moved [dx], [dy] screen pixels since the last call. */
@@ -52,6 +53,8 @@ class GestureEngine(private val out: GestureOut) {
     @Volatile var swipeOn = true
     @Volatile var palmOn = true
     @Volatile var fistOn = true
+    /** Holding the pointer still presses, as a second way besides the pinch. */
+    @Volatile var dwellOn = false
     /** Left alone, the remote locks (a held fist unlocks) instead of falling asleep (a wave wakes). */
     @Volatile var lockWhenIdle = false
     @Volatile var screenW = 1920
@@ -66,6 +69,8 @@ class GestureEngine(private val out: GestureOut) {
     private var pinchLatch = false
     private var lastRaw = Pose.OTHER
     private var rawCount = 0
+    private var rawSince = 0L
+    private var pointFrames = 0
     private var lastIntent = 0L
     private var wokeAt = 0L
 
@@ -80,6 +85,8 @@ class GestureEngine(private val out: GestureOut) {
     private val spots = ArrayDeque<Spot>()         // where the pointer has just been
     private var lastPointT = -100_000L
     private var lastPointerT = -100_000L
+    private var dwellT = 0L; private var dwellX = 0f; private var dwellY = 0f; private var dwellDone = true
+    private var shownDwell = 0f
     private var shownVisible = false; private var shownPressed = false; private var shownX = -1f; private var shownY = -1f
 
     // press
@@ -89,6 +96,8 @@ class GestureEngine(private val out: GestureOut) {
     private var pinchT = 0L
     private var lastApartT = -100_000L
     private var lastFrameT = 0L
+    private var resting = false; private var restX = 0f; private var restY = 0f
+    private var vSmooth = 0f; private var slowSince = 0L
     private var lastTouchEnd = -100_000L
 
     // holds (open hand: pause, fist: lock)
@@ -125,7 +134,10 @@ class GestureEngine(private val out: GestureOut) {
             last = r
             val raw = if (r.upright) r.pose else Pose.OTHER
             // A pinch has to be seen a frame longer than the others: one wrong reading must not press.
-            if (raw == lastRaw) { if (++rawCount >= (if (raw == Pose.PINCH) PINCH_FRAMES else STABLE_FRAMES)) stable = raw } else { lastRaw = raw; rawCount = 1 }
+            if (raw == lastRaw) { if (++rawCount >= STABLE_FRAMES && (raw != Pose.PINCH || t - rawSince >= PINCH_MS)) stable = raw }
+            else { lastRaw = raw; rawCount = 1; rawSince = t }
+            // Index finger up and not an open hand or a fist: good enough to steer the pointer.
+            pointFrames = if (r.upright && r.fingers[0] >= Poses.STRAIGHT && !r.openish && r.pose != Pose.FIST && r.pose != Pose.OPEN) pointFrames + 1 else 0
             // How far apart thumb and fingertip have just been: a pinch is fingers closing, not fingers that were never apart.
             if (!r.pinched && r.pinch3 >= PINCH_FROM) lastApartT = t
             if (r.upright && stable != Pose.OTHER) lastIntent = t
@@ -202,7 +214,7 @@ class GestureEngine(private val out: GestureOut) {
         // Once the pointer follows the finger it keeps following while the index finger is up, even
         // if the other fingers are not neatly curled: a pointer that stops and starts feels broken.
         val loose = following && r.upright && r.fingers[0] >= LOOSE_INDEX && r.pose != Pose.OPEN && r.pose != Pose.FIST && !r.openish
-        val control = touching || stable == Pose.POINT || stable == Pose.PINCH || loose
+        val control = touching || stable == Pose.POINT || stable == Pose.PINCH || loose || pointFrames >= STABLE_FRAMES
         if (!control) { following = false; return }
         if (px < 0f) { px = screenW / 2f; py = screenH / 2f }
         lastPointerT = t
@@ -215,6 +227,8 @@ class GestureEngine(private val out: GestureOut) {
         var hx = 0f; var hy = 0f      // the palm's move
         if (!following) {
             fx.reset(); fy.reset(); gx.reset(); gy.reset(); following = true; spots.clear()
+            resting = false; vSmooth = 0f; slowSince = t
+            dwellT = t; dwellX = px; dwellY = py; dwellDone = true     // raising the hand is not a hold-still press
             ax = fx.filter(hand.x(8), t, sRef); ay = fy.filter(hand.y(8), t, sRef)
             bx = gx.filter(hand.cx, t, sRef); by = gy.filter(hand.cy, t, sRef)
         } else {
@@ -224,7 +238,18 @@ class GestureEngine(private val out: GestureOut) {
             val dt = ((t - frameT).coerceIn(5L, 200L)) / 1000f
             val v = sqrt((nx - ax) * (nx - ax) + (ny - ay) * (ny - ay)) / sRef / dt      // palm lengths a second
             val boost = 1f + ((v - BOOST_FROM) / (BOOST_FULL - BOOST_FROM)).coerceIn(0f, 1f)
-            dx = (nx - ax) * gain * boost; dy = (ny - ay) * gain * boost
+            // A finger held still is never quite still in the picture. So once it has stopped, the
+            // pointer rests: it stays exactly where it is until the fingertip has clearly left the
+            // spot, and only then follows again. Without this it creeps away by itself.
+            vSmooth += 0.3f * (v - vSmooth)
+            if (resting) {
+                val ox = nx - restX; val oy = ny - restY
+                if (ox * ox + oy * oy > REST_ROOM * sRef * REST_ROOM * sRef) { resting = false; slowSince = t }
+            } else {
+                if (vSmooth >= REST_SPEED) slowSince = t
+                else if (t - slowSince >= REST_AFTER_MS) { resting = true; restX = nx; restY = ny }
+                dx = (nx - ax) * gain * boost; dy = (ny - ay) * gain * boost
+            }
             ax = nx; ay = ny
             val mx = gx.filter(hand.cx, t, sRef); val my = gy.filter(hand.cy, t, sRef)
             hx = (mx - bx) * gain; hy = (my - by) * gain
@@ -232,14 +257,16 @@ class GestureEngine(private val out: GestureOut) {
         }
 
         if (!touching) {
-            val armed = (t - lastPointT <= ARM_MS || t - lastTouchEnd <= ARM_MS) && t - lastApartT <= ARM_MS
+            val armed = (t - lastPointT <= ARM_MS || t - lastTouchEnd <= ARM_MS) && t - lastApartT <= APART_MS
             if (stable == Pose.PINCH && armed) {
                 touching = true; dragging = false; pinchAx = bx; pinchAy = by; pinchT = t
+                dwellT = t; dwellDone = true
                 // Closing the fingers pulls the fingertip down: press where it pointed a moment before.
                 spots.lastOrNull { t - it.t >= PINCH_REWIND_MS }?.let { px = it.x; py = it.y }
             } else if (stable != Pose.PINCH) {
-                if (stable == Pose.POINT) lastPointT = t
+                if (!r.pinched) lastPointT = t
                 move(dx, dy)
+                dwell(t, r)
                 // Not while the fingers are closing: the press goes where the pointer was before that.
                 if (!r.pinched) spots.addLast(Spot(t, px, py))
                 while (spots.size > 1 && t - spots.first().t > 900) spots.removeFirst()
@@ -250,6 +277,7 @@ class GestureEngine(private val out: GestureOut) {
             // Fresh start for the fingertip, so opening the fingers does not kick the pointer.
             fx.reset(); fy.reset(); ax = fx.filter(hand.x(8), t, sRef); ay = fy.filter(hand.y(8), t, sRef)
             spots.clear()
+            dwellT = t; dwellX = px; dwellY = py; dwellDone = true
             if (!wasDrag) { out.click(px, py); out.say("Click") }
         } else if (!dragging) {
             // A pinch stays a clean press until the hand has really moved: then it scrolls.
@@ -260,6 +288,19 @@ class GestureEngine(private val out: GestureOut) {
         }
     }
 
+    /** Hold-still press: the pointer kept inside a small circle for long enough presses once. */
+    private fun dwell(t: Long, r: Reading) {
+        val room = DWELL_ROOM * screenW
+        val ddx = px - dwellX; val ddy = py - dwellY
+        val moved = ddx * ddx + ddy * ddy > room * room
+        if (moved || r.pinched || !dwellOn) { dwellT = t; dwellX = px; dwellY = py; if (moved) dwellDone = false; return }
+        if (!dwellDone && t - dwellT >= DWELL_MS) { dwellDone = true; out.click(px, py); out.say("Click") }
+    }
+
+    private fun dwellProgress(t: Long): Float =
+        if (!dwellOn || dwellDone || touching || !following || t - dwellT < DWELL_SHOW_MS) 0f
+        else ((t - dwellT - DWELL_SHOW_MS).toFloat() / (DWELL_MS - DWELL_SHOW_MS)).coerceIn(0f, 1f)
+
     private fun move(dx: Float, dy: Float) {
         px = (px + dx).coerceIn(0f, screenW - 1f)
         py = (py + dy).coerceIn(0f, screenH - 1f)
@@ -267,9 +308,10 @@ class GestureEngine(private val out: GestureOut) {
 
     private fun showPointer(t: Long) {
         val visible = mode == Mode.AWAKE && px >= 0f && t - lastPointerT < POINTER_HIDE_MS
-        if (visible != shownVisible || touching != shownPressed || (visible && (px != shownX || py != shownY))) {
-            shownVisible = visible; shownPressed = touching; shownX = px; shownY = py
-            out.pointer(px, py, visible, touching)
+        val d = if (visible && t - lastPointerT < 200) (dwellProgress(t) * 16).toInt() / 16f else 0f
+        if (visible != shownVisible || touching != shownPressed || d != shownDwell || (visible && (px != shownX || py != shownY))) {
+            shownVisible = visible; shownPressed = touching; shownX = px; shownY = py; shownDwell = d
+            out.pointer(px, py, visible, touching, d)
         }
     }
 
@@ -371,8 +413,15 @@ class GestureEngine(private val out: GestureOut) {
         const val ARM_MS = 700L           // a pinch presses only this soon after pointing
         const val DRAG_START = 0.25f      // palm lengths the hand must move for a pinch to become a scroll
         const val PINCH_REWIND_MS = 280L  // a pinch presses where the pointer was this long before
-        const val PINCH_FRAMES = 3        // a pinch counts once seen this many frames running
-        const val PINCH_FROM = 0.55f      // thumb and fingertip must have been this far apart (palm lengths) just before
+        const val PINCH_MS = 90L          // a pinch counts once seen for this long: one wrong reading must not press
+        const val PINCH_FROM = 0.55f      // thumb and fingertip must have been this far apart (palm lengths)...
+        const val APART_MS = 2500L        // ...this recently
+        const val REST_SPEED = 0.25f      // palm lengths a second: slower than this...
+        const val REST_AFTER_MS = 180L    // ...for this long, and the pointer rests
+        const val REST_ROOM = 0.07f       // palm lengths the fingertip must leave the spot by to move it again
+        const val DWELL_MS = 1500L        // holding the pointer still this long presses
+        const val DWELL_SHOW_MS = 500L
+        const val DWELL_ROOM = 0.012f     // "still" is within this much of the screen's width
         const val BOOST_FROM = 1.2f       // palm lengths a second where a sweep starts to go further...
         const val BOOST_FULL = 4.5f       // ...and where it goes twice as far
         const val LOOSE_INDEX = 0.6f     // how straight the index finger must stay to keep the pointer following

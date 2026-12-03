@@ -25,6 +25,32 @@ class TypingWatch : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
+
+    override fun onServiceConnected() { super.onServiceConnected(); instance = this }
+    override fun onUnbind(i: android.content.Intent?): Boolean { if (instance === this) instance = null; return super.onUnbind(i) }
+
+    /** Where the things that can be pressed are, in the app in front on [display] (for the hand pointer's aim assist). */
+    private fun pressable(display: Int): List<android.graphics.Rect> {
+        val wins = if (android.os.Build.VERSION.SDK_INT >= 30) windowsOnAllDisplays.get(display) else if (display == 0) windows else null
+        val out = ArrayList<android.graphics.Rect>()
+        // The windows come front to back: the first app window is the app in front.
+        val root = wins?.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }?.root ?: return out
+        val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(root)
+        var seen = 0
+        while (q.isNotEmpty() && seen++ < 1500) {
+            val n = q.removeFirst()
+            if (!n.isVisibleToUser) continue
+            if (n.isClickable) { val r = android.graphics.Rect(); n.getBoundsInScreen(r); if (!r.isEmpty) out += r }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { q.add(it) }
+        }
+        return out
+    }
+
+    companion object {
+        @Volatile private var instance: TypingWatch? = null
+        val running get() = instance != null
+        fun targets(display: Int): List<android.graphics.Rect> = instance?.pressable(display) ?: emptyList()
+    }
 }
 
 /** Whether a text box is picked on the TV right now; the remote hears of each change (Now). */

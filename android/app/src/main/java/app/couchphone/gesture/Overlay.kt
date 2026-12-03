@@ -64,10 +64,10 @@ class Overlay(private val app: Context) {
     @Volatile var error: String? = null; private set
     private var failedAt = 0L
 
-    fun pointer(display: Int, x: Float, y: Float, visible: Boolean, pressed: Boolean) = main.post {
+    fun pointer(display: Int, x: Float, y: Float, visible: Boolean, pressed: Boolean, dwell: Float = 0f) = main.post {
         if (!ready(display)) return@post
         val v = cursor ?: return@post
-        if (v.down != pressed) { v.down = pressed; v.invalidate() }
+        if (v.down != pressed || v.dwell != dwell) { v.down = pressed; v.dwell = dwell; v.invalidate() }
         val want = if (visible) View.VISIBLE else View.INVISIBLE
         if (v.visibility != want) {
             v.visibility = want
@@ -126,7 +126,7 @@ class Overlay(private val app: Context) {
 
             val cv = Cursor(c, dp).apply { visibility = View.INVISIBLE }
             val cs = (CURSOR_DP * dp).toInt()
-            val holder = FrameLayout(c).apply { clipChildren = false; visibility = View.GONE; addView(cv, FrameLayout.LayoutParams(cs, cs)) }
+            val holder = FrameLayout(c).apply { clipChildren = false; clipToPadding = false; visibility = View.GONE; addView(cv, FrameLayout.LayoutParams(cs, cs)) }
             val clp = params(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT).apply { gravity = Gravity.TOP or Gravity.START; title = "Couch Phone pointer" }
             w.addView(holder, clp)
 
@@ -161,6 +161,9 @@ class Overlay(private val app: Context) {
     /** An arrow whose tip is the window's top left corner. Amber while pressing. */
     private class Cursor(c: Context, private val dp: Float) : View(c) {
         var down = false
+        var dwell = 0f
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f * dp; color = AMBER; strokeCap = Paint.Cap.ROUND }
+        private val ringBack = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f * dp; color = Color.parseColor("#66000000") }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * dp; color = Color.BLACK; strokeJoin = Paint.Join.ROUND }
         private val arrow = Path().apply {
@@ -172,6 +175,12 @@ class Overlay(private val app: Context) {
             fill.color = if (down) AMBER else Color.WHITE
             canvas.drawPath(arrow, edge)
             canvas.drawPath(arrow, fill)
+            // Hold-still press: a ring around the tip fills up, then it presses.
+            if (dwell > 0f) {
+                val r = 22f * dp
+                canvas.drawCircle(dp, dp, r, ringBack)
+                canvas.drawArc(dp - r, dp - r, dp + r, dp + r, -90f, 360f * dwell, false, ring)
+            }
         }
     }
 

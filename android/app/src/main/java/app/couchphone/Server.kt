@@ -373,7 +373,7 @@ class Server(private val ctx: Context, port: Int, private val secure: Boolean = 
 
     /** Hand gestures: {"on": true}, {"speed": 60..150}, {"swipe"|"palm"|"fist"|"back_camera": bool}, {"turn": 0|90|180|270}. */
     private fun saveGestures(b: JSONObject) {
-        for (k in listOf("swipe", "palm", "fist")) if (b.has(k)) Store.putBool("gest_$k", b.optBoolean(k))
+        for (k in listOf("swipe", "palm", "fist", "dwell", "aim")) if (b.has(k)) Store.putBool("gest_$k", b.optBoolean(k))
         if (b.has("speed")) Store.putInt("gest_speed", b.optInt("speed", 100).coerceIn(30, 300))
         var camera = false
         if (b.has("back_camera")) { Store.putBool("gest_back_camera", b.optBoolean("back_camera")); camera = true }

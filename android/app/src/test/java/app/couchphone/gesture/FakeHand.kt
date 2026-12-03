@@ -66,7 +66,8 @@ class Recorder : GestureOut {
     val said = ArrayList<String>()
     var x = -1f; var y = -1f; var visible = false; var pressed = false
     var mode = Mode.ASLEEP; var hint = Hint.NONE; var progress = 0f
-    override fun pointer(x: Float, y: Float, visible: Boolean, pressed: Boolean) { this.x = x; this.y = y; this.visible = visible; this.pressed = pressed }
+    var dwell = 0f
+    override fun pointer(x: Float, y: Float, visible: Boolean, pressed: Boolean, dwell: Float) { this.x = x; this.y = y; this.visible = visible; this.pressed = pressed; this.dwell = dwell }
     override fun click(x: Float, y: Float) { clicks += x to y }
     override fun scroll(x: Float, y: Float, dx: Float, dy: Float) { scrolls += dx to dy }
     override fun key(name: String) { keys += name }
