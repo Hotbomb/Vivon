@@ -153,6 +153,7 @@ is allowed by itself; without it, tap **Camera check** once and allow the camera
 | Hold the pointer still for 1.5 seconds | Also clicks (a ring fills around the pointer); can be switched off |
 | Hold the pinch and move your hand | Scrolls lists and pages |
 | Open hand, swipe to the left | Back |
+| Open hand, swipe to the right | Forward (the opposite of Back, like a mouse's second side button) |
 | Open hand, held still for two seconds | Play / Pause |
 | Fist, held still again | Locks it |
 
@@ -296,3 +297,9 @@ Android SDK installed.
 ## Licence
 
 MIT, like couch-tv. See [LICENSE](LICENSE).
+
+The hand remote tunes itself to whoever uses it, with nothing to set up: it learns how close your
+thumb and fingertip come when you pinch (from pinches that pressed, and from near misses followed
+at once by a pinch that did) and how much your fingertip trembles when held still. Only those few
+numbers are kept, on the phone; no pictures are stored or sent anywhere. Each stays within fixed
+limits around the built-in value.

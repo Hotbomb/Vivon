@@ -379,6 +379,7 @@ class Server(private val ctx: Context, port: Int, private val secure: Boolean = 
         if (b.has("back_camera")) { Store.putBool("gest_back_camera", b.optBoolean("back_camera")); camera = true }
         if (b.has("turn")) Store.putInt("gest_rot", ((b.optInt("turn") / 90 * 90) % 360 + 360) % 360)
         if (b.has("gpu")) Gestures.setGpu(b.optBoolean("gpu"))
+        if (b.optBoolean("forget_learnt")) Gestures.forgetLearnt()
         if (b.has("on")) Gestures.setOn(b.optBoolean("on")) else Gestures.apply()
         if (camera) Gestures.restartCamera()
     }

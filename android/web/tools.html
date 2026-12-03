@@ -35,7 +35,7 @@
     <button data-speed="60">Slow</button><button data-speed="100">Normal</button><button data-speed="150">Fast</button>
   </div>
   <p>Gestures</p>
-  <button data-flag="swipe">Swipe left for Back</button>
+  <button data-flag="swipe">Swipe left for Back, right for Forward</button>
   <button data-flag="palm">Open hand held still for Play / Pause</button>
   <button data-flag="dwell">Hold the pointer still for 1.5 seconds to click</button>
   <button data-flag="aim">Aim assist: a click beside a button lands on it</button>
@@ -45,12 +45,13 @@
     <button id="camera">Camera</button><button id="turn">Turn the picture</button>
   </div>
   <button id="gpu">Hand model</button>
+  <p id="learnt"></p>
   <p id="model"></p>
   <ul>
     <li>Fist held still for a second: unlock the hand remote.</li>
     <li>Index finger up: the pointer follows your fingertip.</li>
     <li>Pinch once: the circle fills, then it clicks. Pinch twice: a menu opens around the pointer (Home, Back, Play / Pause, volume); move towards one and pinch, or pinch in the middle to close. Hold the pinch and move: scroll.</li>
-    <li>Open hand, swipe left: Back. Open hand held still for two seconds: Play / Pause.</li>
+    <li>Open hand, swipe left: Back. Swipe right: Forward. Open hand held still for two seconds: Play / Pause.</li>
     <li>Fist held still again: lock. Left alone for 20 seconds it locks itself.</li>
   </ul>
 
@@ -88,6 +89,7 @@
     });
     Array.prototype.forEach.call(document.querySelectorAll('[data-flag]'), function (b) { b.className = s[b.getAttribute('data-flag')] ? 'on' : ''; });
     $('camera').textContent = s.back_camera ? 'Camera: back' : 'Camera: front';
+    if ($('learnt')) $('learnt').textContent = s.learnt || '';
     $('gpu').textContent = 'Hand model runs on: ' + (s.gpu ? (s.gpu_failed ? 'processor (the graphics chip failed; tap twice to try it again)' : 'graphics chip (faster)') : 'processor');
     if (s.aim && !s.aim_ready) note('Aim assist is waiting for Couch Phone’s accessibility service (turned on with root when the app starts).');
     $('model').textContent = s.on ? s.fps + ' pictures a second. ' + (s.model || '') : '';

@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
+import app.couchphone.BrowserActivity
 import app.couchphone.Cursor
 import app.couchphone.Dex
 import app.couchphone.Root
@@ -52,6 +53,7 @@ object Gestures : GestureOut {
         app = c.applicationContext
         overlay = Overlay(app)
         camera = HandCamera(app, engine)
+        engine.tune.load(Store.str("gest_learnt"))
     }
 
     /** Starts or stops the camera to match the settings. Safe to call as often as you like. */
@@ -121,6 +123,7 @@ object Gestures : GestureOut {
         "speed" to Store.int("gest_speed", 100), "swipe" to Store.bool("gest_swipe", true), "palm" to Store.bool("gest_palm", true),
         "fist" to Store.bool("gest_fist", true), "back_camera" to Store.bool("gest_back_camera", true), "turn" to Store.int("gest_rot", 0),
         "display" to displayId, "screen" to "${engine.screenW}x${engine.screenH}",
+        "learnt" to engine.tune.summary(),
         "error" to (overlay?.error ?: inputError))
 
     /** One line for the Couch Phone screen. */
@@ -186,17 +189,33 @@ object Gestures : GestureOut {
 
     override fun key(name: String) {
         if (!on) return
-        try { Tv.key(name); inputError = null }
+        try {
+            if (name == "forward") forward() else Tv.key(name)
+            inputError = null
+        }
         catch (e: Exception) { inputError = e.message; Log.w(TAG, "key $name: ${e.message}") }
     }
 
+    /** Forward, the opposite of Back (a mouse's second side button): the Couch browser goes forward itself, other apps get the Forward key. */
+    private fun forward() {
+        val b = BrowserActivity.inFront()
+        if (b != null) main.post { b.forward() } else RootInput.key(android.view.KeyEvent.KEYCODE_FORWARD, Dex.target(), false)
+    }
+
+    /** What the engine has learnt about the hand is kept, so it is not learnt again after a restart. */
+    private fun keepLearnt() { if (engine.tune.dirty) Store.putStr("gest_learnt", engine.tune.text()) }
+
+    fun forgetLearnt() { engine.tune.reset(); keepLearnt() }
+
     override fun say(text: String) {
+        keepLearnt()
         said = text; saidAt = SystemClock.uptimeMillis()
         show()
         main.postDelayed(showAgain, SAY_MS + 50)
     }
 
     override fun state(mode: Mode, hint: Hint, progress: Float) {
+        if (mode != this.mode) keepLearnt()
         if (mode == Mode.LOCKED && this.mode != Mode.LOCKED) { lockedAt = SystemClock.uptimeMillis(); main.postDelayed(showAgain, LOCK_NOTE_MS + 50) }
         if (mode == Mode.AWAKE && this.mode != Mode.AWAKE) { main.removeCallbacks(hurry); main.post(hurry) }
         this.mode = mode; this.hint = hint; this.progress = progress

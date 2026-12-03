@@ -308,6 +308,9 @@ class BrowserActivity : Activity() {
         }
     }
 
+    /** Forward again after Back. (YouTube's TV pages have no such thing.) */
+    fun forward() { if (!tv && web.canGoForward()) web.goForward() }
+
     /** The remote's play/pause and skip keys (Tv.kt sends them here while the browser is in front). */
     fun media(code: Int) {
         val (what, v) = when (code) {

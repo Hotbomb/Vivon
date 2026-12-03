@@ -82,7 +82,7 @@ class SetupActivity : Activity() {
         col.addView(text("The other phone must be on the same Wi-Fi. Each phone types the code once. " +
             "A code lasts 3 minutes and works once.", 14f, CREAM_2).apply { setPadding(0, px(18), 0, 0) })
         col.addView(text("Hand gestures: hold a fist for a second to unlock the hand remote. The pointer follows your index fingertip. Pinch once and the circle fills, then clicks; pinch twice for a menu (Home, Back, Play / Pause, volume); " +
-            "hold the pinch and move to scroll. Open hand swiped left is Back, held still for two seconds is Play / Pause. " +
+            "hold the pinch and move to scroll. Open hand swiped left is Back, swiped right is Forward, held still for two seconds is Play / Pause. " +
             "Hold a fist again to lock. Left alone for 20 seconds it locks itself. " +
             "The camera's pictures stay on this phone and are not kept.", 14f, CREAM_2))
         col.addView(text("Version ${BuildConfig.VERSION_NAME}", 13f, CREAM_2))

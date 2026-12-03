@@ -92,7 +92,8 @@ object Poses {
         return if (len <= 1e-6f) 0f else h.dist3(knuckle, knuckle + 3) / len
     }
 
-    fun read(h: Hand, wasPinched: Boolean): Reading {
+    /** [on2], [on3]: how close the fingertips start a pinch for this person (see [Tuning]); letting go scales with them. */
+    fun read(h: Hand, wasPinched: Boolean, on2: Float = PINCH_ON_2D, on3: Float = PINCH_ON_3D): Reading {
         val f = FloatArray(4) { straightness(h, KNUCKLES[it]) }
         val up = f.count { it >= STRAIGHT }
         val curled = f.count { it < CURLED }
@@ -105,7 +106,7 @@ object Poses {
         val p3 = h.dist3(4, 8) / h.worldSize
         // A fist also brings the thumb to the index finger, so a pinch needs the index finger not fully curled.
         val canPinch = f[0] >= PINCH_INDEX
-        val pinched = canPinch && if (wasPinched) (p2 < PINCH_OFF_2D && p3 < PINCH_OFF_3D) else (p2 < PINCH_ON_2D && p3 < PINCH_ON_3D)
+        val pinched = canPinch && if (wasPinched) (p2 < on2 * PINCH_OFF_2D / PINCH_ON_2D && p3 < on3 * PINCH_OFF_3D / PINCH_ON_3D) else (p2 < on2 && p3 < on3)
 
         val pose = when {
             curled == 4 && !canPinch -> Pose.FIST

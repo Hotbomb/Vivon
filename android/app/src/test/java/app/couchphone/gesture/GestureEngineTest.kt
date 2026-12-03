@@ -325,10 +325,38 @@ class GestureEngineTest {
         assertEquals(listOf("back"), out.keys)
     }
 
-    @Test fun swipeRightUpOrSlowIsNothing() {
+    @Test fun swipeRightIsForwardOnce() {
         wake()
-        show(Shape.OPEN, 250, x0 = 600f, x1 = 600f + 3 * size)           // right
+        show(Shape.OPEN, 300, x0 = 500f)
+        show(Shape.OPEN, 250, x0 = 500f, x1 = 500f + 3 * size)
+        show(Shape.OPEN, 500, x0 = 500f + 3 * size)
+        assertEquals(listOf("forward"), out.keys)
+        assertEquals("Forward", out.said.last())
+    }
+
+    @Test fun bringingTheHandBackAfterASwipeIsNotASwipeTheOtherWay() {
+        wake()
+        show(Shape.OPEN, 300, x0 = 800f)
+        show(Shape.OPEN, 250, x0 = 800f, x1 = 800f - 3 * size)
+        show(Shape.OPEN, 400, x0 = 800f - 3 * size)
+        show(Shape.OPEN, 250, x0 = 800f - 3 * size, x1 = 800f)          // back to where it started
+        show(Shape.OPEN, 600, x0 = 800f)
+        assertEquals(listOf("back"), out.keys)
+    }
+
+    @Test fun backThenForwardAfterAMoment() {
+        wake()
+        show(Shape.OPEN, 300, x0 = 800f)
+        show(Shape.OPEN, 250, x0 = 800f, x1 = 800f - 3 * size)
+        show(Shape.OPEN, 1700, x0 = 800f - 3 * size)
+        show(Shape.OPEN, 250, x0 = 800f - 3 * size, x1 = 800f)
         show(null, 500)
+        assertEquals("back", out.keys.first())
+        assertEquals("forward", out.keys.last())
+    }
+
+    @Test fun swipeUpOrSlowIsNothing() {
+        wake()
         show(Shape.OPEN, 250, y0 = 500f, y1 = 500f - 3 * size)           // up
         show(null, 500)
         show(Shape.OPEN, 800, x0 = 800f, x1 = 800f - 1.2f * size)        // left, but slow and short
@@ -452,5 +480,52 @@ class GestureEngineTest {
         show(null, 4500)
         assertFalse(out.visible)
         assertEquals(Mode.AWAKE, engine.mode)
+    }
+
+    // ---------------------------------------------------------------- learning
+
+    @Test fun tightPinchesMakeThePinchLineStricterButOnlySoFar() {
+        val tune = Tuning()
+        repeat(40) { tune.closed(0.05f, 0.08f) }
+        assertTrue(tune.on3 < Poses.PINCH_ON_3D)
+        assertTrue(tune.on3 >= Poses.PINCH_ON_3D * 0.8f - 1e-4f)
+    }
+
+    @Test fun loosePinchesMakeItMoreGenerousButOnlySoFar() {
+        val tune = Tuning()
+        repeat(60) { tune.closed(0.4f, 0.6f) }
+        assertTrue(tune.on3 > Poses.PINCH_ON_3D)
+        assertTrue(tune.on3 <= Poses.PINCH_ON_3D * 1.4f + 1e-4f)
+        assertTrue(tune.on2 <= Poses.PINCH_ON_2D * 1.4f + 1e-4f)
+    }
+
+    @Test fun aThumbThatRestsNearTheFingerKeepsTheLineLow() {
+        val tune = Tuning()
+        repeat(60) { tune.closed(0.4f, 0.6f) }
+        repeat(400) { tune.apart(0.5f, 0.7f) }
+        assertTrue(tune.on3 <= 0.7f * 0.6f + 1e-4f)
+    }
+
+    @Test fun whatWasLearntSurvivesBeingSavedAndLoaded() {
+        val a = Tuning()
+        repeat(30) { a.closed(0.3f, 0.5f) }; repeat(10) { a.rest(true) }
+        val b = Tuning(); b.load(a.text())
+        assertEquals(a.on3, b.on3, 1e-4f); assertEquals(a.on2, b.on2, 1e-4f); assertEquals(a.restRoom, b.restRoom, 1e-4f)
+        b.load("rubbish"); assertEquals(a.on3, b.on3, 1e-4f)
+    }
+
+    @Test fun tremblingWidensTheRestingRoomWithinLimits() {
+        val tune = Tuning()
+        repeat(100) { tune.rest(true) }
+        assertEquals(Tuning.REST_ROOM * 2f, tune.restRoom, 1e-4f)
+        repeat(2000) { tune.rest(false) }
+        assertEquals(Tuning.REST_ROOM * 0.7f, tune.restRoom, 1e-4f)
+    }
+
+    @Test fun pinchesTeachTheEngine() {
+        wake()
+        repeat(10) { show(Shape.PINCH, 200); show(Shape.POINT, 1200) }
+        assertEquals(10, engine.tune.pinches)
+        assertEquals(10, out.clicks.size)
     }
 }

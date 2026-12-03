@@ -26,7 +26,7 @@ interface GestureOut {
     fun click(x: Float, y: Float)
     /** A pinch being dragged with the pointer at [x], [y]: the hand moved [dx], [dy] screen pixels since the last call. */
     fun scroll(x: Float, y: Float, dx: Float, dy: Float)
-    /** A remote key: "back" or "play_pause". */
+    /** A remote key: "back", "forward", "play_pause", or one of the menu's. */
     fun key(name: String)
     /** A word to flash on the TV: what was just understood. */
     fun say(text: String)
@@ -48,6 +48,7 @@ interface GestureOut {
  *                                Move towards one and pinch (or hold still); pinch in the middle to close
  *   pinch, hold and move         scroll
  *   open hand, swipe left        Back
+ *   open hand, swipe right       Forward
  *   open hand, held still        Play / Pause
  *   fist, held still             lock, and again to unlock
  *
@@ -67,6 +68,8 @@ class GestureEngine(private val out: GestureOut) {
     @Volatile var lockWhenIdle = false
     @Volatile var screenW = 1920
     @Volatile var screenH = 1080
+    /** What it has learnt about this person's hand. Learns by itself; keep [Tuning.text] to remember it. */
+    val tune = Tuning()
 
     /** The last frame's reading, for the camera check screen. */
     @Volatile var last: Reading? = null; private set
@@ -110,7 +113,12 @@ class GestureEngine(private val out: GestureOut) {
     private var pinchT = 0L
     private var lastApartT = -100_000L
     private var lastFrameT = 0L
-    private var resting = false; private var restX = 0f; private var restY = 0f
+    private var resting = false; private var restX = 0f; private var restY = 0f; private var restT = 0L
+    private var leftT = -100_000L; private var leftX = 0f; private var leftY = 0f
+    // learning the pinch
+    private var wasTouching = false; private var min2 = 9f; private var min3 = 9f
+    private var dipOn = false; private var dip2 = 9f; private var dip3 = 9f
+    private var missT = -100_000L; private var miss2 = 0f; private var miss3 = 0f
     private var vSmooth = 0f; private var slowSince = 0L
     private var lastTouchEnd = -100_000L
 
@@ -125,7 +133,9 @@ class GestureEngine(private val out: GestureOut) {
     private class Dot(val t: Long, val x: Float, val y: Float)
     private val trail = ArrayDeque<Dot>()          // where the open hand has just been
     private var swipeT = -1L                       // a swipe waiting to be confirmed, or -1
-    private var swipeMinX = 0f
+    private var swipeDir = -1                      // -1 to the left (Back), 1 to the right (Forward)
+    private var swipeExt = 0f                      // the furthest the hand has got that way
+    private var swipeLastDir = 0; private var swipeLastT = -100_000L
     private var swipeBlockUntil = 0L
 
     // wave
@@ -143,7 +153,7 @@ class GestureEngine(private val out: GestureOut) {
             if (t - lastHandT > NEW_HAND_MS) { sRef = hand.size; pinchLatch = false; following = false }
             else sRef += 0.15f * (hand.size - sRef)
             lastHandT = t
-            r = Poses.read(hand, pinchLatch)
+            r = Poses.read(hand, pinchLatch, tune.on2, tune.on3)
             pinchLatch = r.pinched
             last = r
             val raw = if (r.upright) r.pose else Pose.OTHER
@@ -168,6 +178,7 @@ class GestureEngine(private val out: GestureOut) {
                 point(t, hand, r)
                 pending(t, r)
                 menu(t, r)
+                learn(t, r)
                 swipe(t, hand, r)
                 if (!touching && t - lastIntent > (if (lockWhenIdle && fistOn) LOCK_MS else SLEEP_MS)) {
                     following = false; resetWave(); trail.clear(); swipeT = -1; pendOn = false; menuOn = false
@@ -261,10 +272,21 @@ class GestureEngine(private val out: GestureOut) {
             vSmooth += 0.3f * (v - vSmooth)
             if (resting) {
                 val ox = nx - restX; val oy = ny - restY
-                if (ox * ox + oy * oy > REST_ROOM * sRef * REST_ROOM * sRef) { resting = false; slowSince = t }
+                val room = tune.restRoom * sRef
+                if (ox * ox + oy * oy > room * room) {
+                    resting = false; slowSince = t
+                    // A long, undisturbed rest: the room could be a little smaller.
+                    if (t - restT > 1500) tune.rest(false)
+                    leftT = t; leftX = restX; leftY = restY
+                }
             } else {
                 if (vSmooth >= REST_SPEED) slowSince = t
-                else if (t - slowSince >= REST_AFTER_MS) { resting = true; restX = nx; restY = ny }
+                else if (t - slowSince >= REST_AFTER_MS) {
+                    resting = true; restX = nx; restY = ny; restT = t
+                    // Out of rest and straight back into it, on the same spot: that was a tremble, not a move.
+                    val bx0 = nx - leftX; val by0 = ny - leftY; val near = 1.6f * tune.restRoom * sRef
+                    if (t - leftT < 600 && bx0 * bx0 + by0 * by0 < near * near) tune.rest(true)
+                }
                 dx = (nx - ax) * gain * boost; dy = (ny - ay) * gain * boost
             }
             ax = nx; ay = ny
@@ -322,6 +344,36 @@ class GestureEngine(private val out: GestureOut) {
         // Fingers closing again right at the end: that is the second pinch arriving. Give it a moment.
         if (t - pendT >= PINCH_FILL_MS && lastTouchEnd > pendT && r?.pinched == true && t - pendT < PINCH_FILL_MS + PINCH_LATE_MS) return
         if (t - pendT >= PINCH_FILL_MS) { pendOn = false; dwellT = t; dwellDone = true; out.click(pendX, pendY); out.say("Click") }
+    }
+
+    // ---------------------------------------------------------------- learning this person's pinch
+
+    private fun learn(t: Long, r: Reading?) {
+        if (r == null) { dipOn = false; return }
+        if (stable == Pose.POINT && !r.pinched) tune.apart(r.pinch2, r.pinch3)
+        if (touching) {
+            wasTouching = true; dipOn = false
+            if (r.pinch2 < min2) min2 = r.pinch2
+            if (r.pinch3 < min3) min3 = r.pinch3
+            return
+        }
+        if (wasTouching) {
+            wasTouching = false
+            if (min3 < 9f) {
+                // Fingers that nearly met just before this pinch: the same pinch, tried once already and not understood.
+                if (t - missT < MISS_MS + (t - pinchT)) tune.closed(miss2, miss3)
+                tune.closed(min2, min3)
+            }
+            min2 = 9f; min3 = 9f; missT = -100_000L
+        }
+        // A near miss: from apart, the fingers come nearly together without counting as a pinch, and part again.
+        val near = r.pinch3 < tune.on3 * NEAR && r.pinch2 < tune.on2 * NEAR && r.fingers[0] >= Poses.PINCH_INDEX
+        if (r.pinched || !following || t - lastTouchEnd < 400) { dipOn = false; return }
+        if (near) {
+            if (!dipOn) { dipOn = true; dip2 = 9f; dip3 = 9f }
+            if (r.pinch2 < dip2) dip2 = r.pinch2
+            if (r.pinch3 < dip3) dip3 = r.pinch3
+        } else if (dipOn) { dipOn = false; missT = t; miss2 = dip2; miss3 = dip3 }
     }
 
     // ---------------------------------------------------------------- the ring menu
@@ -422,22 +474,31 @@ class GestureEngine(private val out: GestureOut) {
         val open = hand != null && r != null && r.openish && r.upright
         if (swipeT >= 0) {
             // Waiting a moment: a hand that comes straight back was a wave, not a swipe.
-            if (open && hand!!.cx - swipeMinX >= SWIPE_RETURN * sRef) { swipeT = -1; swipeBlockUntil = t + 600; trail.clear(); return }
-            if (open) swipeMinX = min(swipeMinX, hand!!.cx)
+            if (open && (swipeExt - hand!!.cx) * swipeDir >= SWIPE_RETURN * sRef) { swipeT = -1; swipeBlockUntil = t + 600; trail.clear(); return }
+            if (open && (hand!!.cx - swipeExt) * swipeDir > 0f) swipeExt = hand.cx
             if (t - swipeT >= SWIPE_CONFIRM_MS) {
                 swipeT = -1; swipeBlockUntil = t + SWIPE_AGAIN_MS; trail.clear()
+                swipeLastDir = swipeDir; swipeLastT = t
                 holdPose = Pose.OTHER; holdBlockUntil = t + SWIPE_AGAIN_MS; menuOn = false
-                out.key("back"); out.say("Back")
+                if (swipeDir < 0) { out.key("back"); out.say("Back") } else { out.key("forward"); out.say("Forward") }
             }
             return
         }
-        if (!open) { while (trail.isNotEmpty() && t - trail.first().t > SWIPE_MS) trail.removeFirst(); return }
-        val x = hand!!.cx; val y = hand.cy
         while (trail.isNotEmpty() && t - trail.first().t > SWIPE_MS) trail.removeFirst()
-        if (swipeOn && !touching && t >= swipeBlockUntil) {
+        // A hand that left the picture and one that then turns up elsewhere did not travel between the two.
+        if (hand == null && t - lastHandT > 300) trail.clear()
+        if (!open) return
+        // Just after a swipe the hand is on its way back: none of that is the start of the next one.
+        if (t < swipeBlockUntil) { trail.clear(); return }
+        val x = hand!!.cx; val y = hand.cy
+        if (swipeOn && !touching) {
             for (p in trail) {
-                val gone = p.x - x
-                if (gone >= SWIPE_DIST * sRef && abs(p.y - y) <= 0.6f * gone) { swipeT = t; swipeMinX = x; break }
+                val dir = if (x < p.x) -1 else 1
+                val gone = abs(x - p.x)
+                if (gone < SWIPE_DIST * sRef || abs(p.y - y) > 0.6f * gone) continue
+                // The hand going back to where it was after a swipe is not a swipe the other way.
+                if (dir == -swipeLastDir && t - swipeLastT < SWIPE_BACK_MS) continue
+                swipeT = t; swipeDir = dir; swipeExt = x; break
             }
         }
         trail.addLast(Dot(t, x, y))
@@ -535,7 +596,6 @@ class GestureEngine(private val out: GestureOut) {
         const val MENU_HOLD_MS = 1200L    // holding still on an entry this long chooses it (when hold-still presses are on)
         const val MENU_HOLD_SHOW_MS = 400L
         const val PINCH_CANCEL = 0.06f    // of the screen's width: moving the pointer this far calls the press off
-        const val REST_ROOM = 0.05f       // palm lengths the fingertip must leave the spot by to move it again
         const val DWELL_MS = 1500L        // holding the pointer still this long presses
         const val DWELL_SHOW_MS = 500L
         const val DWELL_ROOM = 0.012f     // "still" is within this much of the screen's width
@@ -545,11 +605,14 @@ class GestureEngine(private val out: GestureOut) {
         const val WAVE_STROKE = 0.6f      // palm lengths per stroke of a wave
         const val WAVE_MS = 2500L
         const val WAVE_GAP_MS = 700L
-        const val SWIPE_DIST = 1.8f       // palm lengths to the left
+        const val SWIPE_DIST = 1.8f       // palm lengths to the side
         const val SWIPE_MS = 550L         // within this long
         const val SWIPE_CONFIRM_MS = 250L
         const val SWIPE_RETURN = 1.0f     // coming back this far cancels it
         const val SWIPE_AGAIN_MS = 900L
+        const val SWIPE_BACK_MS = 1500L   // after a swipe, one the other way counts only after this long
+        const val NEAR = 1.45f            // fingertips within this many times the pinch line "nearly met"
+        const val MISS_MS = 1500L         // a near miss this soon before a pinch was that pinch, missed
         const val PALM_MS = 2000L         // an open hand must stay still this long: shorter and the start of a swipe pauses
         const val FIST_MS = 1000L
         const val HOLD_SHOW_MS = 250L
