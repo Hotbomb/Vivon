@@ -2,6 +2,7 @@ package app.couchphone
 
 import android.content.Context
 import android.util.Log
+import app.couchphone.gesture.Gestures
 import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoWSD
 import org.json.JSONArray
@@ -49,6 +50,7 @@ class Server(private val ctx: Context, port: Int, private val secure: Boolean = 
         when {
             uri.startsWith("/api/") -> api(s)
             uri.startsWith("/ontv/") -> asset("www/ontv/" + uri.removePrefix("/ontv/"))
+            uri == "/tools" -> asset("www/ontv/tools.html")
             // The secure remote's root certificate, for phones to trust (see Tls.kt). Public by design.
             uri == "/couch-phone.crt" -> newFixedLengthResponse(Response.Status.OK, "application/x-x509-ca-cert",
                 java.io.ByteArrayInputStream(Tls.caDer()), Tls.caDer().size.toLong()).apply { addHeader("Content-Disposition", "attachment; filename=\"couch-phone.crt\"") }
@@ -129,6 +131,8 @@ class Server(private val ctx: Context, port: Int, private val secure: Boolean = 
             }
         }
         if (!authed(s)) return json(401, err("pair this phone first: open this page on your phone and type the code from the TV"))
+        // Plain text, to read or copy from a browser: what is on each screen, for when the phone's screen is stuck.
+        if (m == Method.GET && path == "/api/diag") return newFixedLengthResponse(Response.Status.OK, "text/plain; charset=utf-8", Phone.report(App.instance)).noStore()
         // An app's own icon, as a PNG (cached), for the remote's Watch page and the TV home.
         if (m == Method.GET && path.startsWith("/api/app-icon/")) return Icons.response(path.removePrefix("/api/app-icon/"))
 
@@ -169,6 +173,9 @@ class Server(private val ctx: Context, port: Int, private val secure: Boolean = 
             "GET /api/update" -> json(200, ok(Updater.summary()))
             "POST /api/update" -> json(200, ok(Updater.start()))
             "GET /api/battery" -> json(200, ok(App.battery()))
+            "GET /api/gestures" -> json(200, ok(JSONObject(Gestures.status())))
+            "POST /api/gestures" -> { saveGestures(body(s)); json(200, ok(JSONObject(Gestures.status()))) }
+            "POST /api/phone/home" -> json(200, ok().put("note", Phone.rescue(App.instance)))
             "GET /api/display" -> json(200, ok(TvScreen.describe()))
             "POST /api/display" -> { TvScreen.set(body(s)); json(200, ok(TvScreen.describe())) }
             // Where the secure remote is (air mouse and speak need https), and whether this page is on it.
@@ -363,6 +370,17 @@ class Server(private val ctx: Context, port: Int, private val secure: Boolean = 
         .put("root", JSONObject(Root.status())).put("dex", JSONObject(Dex.describe()))
         .put("open_on_dex", Store.bool("open_on_dex", true)).put("apps_full_screen", Store.bool("apps_full_screen", true))
         .put("hide_taskbar", Store.bool("hide_taskbar", true)).put("taskbar", Dex.taskbarNote ?: JSONObject.NULL)
+
+    /** Hand gestures: {"on": true}, {"speed": 60..150}, {"swipe"|"palm"|"fist"|"back_camera": bool}, {"turn": 0|90|180|270}. */
+    private fun saveGestures(b: JSONObject) {
+        for (k in listOf("swipe", "palm", "fist")) if (b.has(k)) Store.putBool("gest_$k", b.optBoolean(k))
+        if (b.has("speed")) Store.putInt("gest_speed", b.optInt("speed", 100).coerceIn(30, 300))
+        var camera = false
+        if (b.has("back_camera")) { Store.putBool("gest_back_camera", b.optBoolean("back_camera")); camera = true }
+        if (b.has("turn")) Store.putInt("gest_rot", ((b.optInt("turn") / 90 * 90) % 360 + 360) % 360)
+        if (b.has("on")) Gestures.setOn(b.optBoolean("on")) else Gestures.apply()
+        if (camera) Gestures.restartCamera()
+    }
 
     /** {"people": [...]} replaces the list; {"order": [ids]} only reorders it. */
     private fun savePeople(b: JSONObject) {

@@ -210,6 +210,10 @@ object RootInput {
     fun mouseButton(d: Int, x: Float, y: Float, button: Int, down: Boolean) = helperSend("mb $d ${x.toInt()} ${y.toInt()} $button ${if (down) 1 else 0}")
     fun mouseWheel(d: Int, x: Float, y: Float, v: Float, h: Float) = helperSend("mw $d ${x.toInt()} ${y.toInt()} $v $h")
 
+    /** One finger on the screen (hand gestures): 0 down, 1 up, 2 move, 3 cancel (MotionEvent's own numbers). */
+    fun touch(action: Int, x: Float, y: Float, display: Int) =
+        helperSend("f $action ${"%.1f".format(java.util.Locale.US, x)} ${"%.1f".format(java.util.Locale.US, y)} $display")
+
     /** Media sound to a Bluetooth device (its address), or null: back to normal (the TV). */
     fun audioOut(address: String?) = helperSend("ao ${address ?: "-"}")
 

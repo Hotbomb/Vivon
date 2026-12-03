@@ -277,7 +277,12 @@ object Dex {
             // Give DeX a few seconds to finish starting its desktop, then put the home on top.
             main.postDelayed({ if (Store.bool("open_on_dex", true) && tvDisplay() == id) Thread { openHome() }.start() }, 4000)
         }
-        override fun onDisplayRemoved(id: Int) { tvAt = 0L; if (homeDisplay == id) homeDisplay = -1 }
+        override fun onDisplayRemoved(id: Int) {
+            tvAt = 0L; if (homeDisplay == id) homeDisplay = -1
+            // Android moves what was on the TV onto the phone's screen: take the home page off it (see Phone).
+            main.postDelayed({ HomeActivity.checkPlace() }, 600)
+            main.postDelayed({ HomeActivity.checkPlace() }, 2500)
+        }
         override fun onDisplayChanged(id: Int) {}
     }
 

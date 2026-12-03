@@ -33,6 +33,7 @@ import java.lang.reflect.Method;
  *   ao <address|->          media sound to that Bluetooth device (its address), or "-" back to normal
  *                           (the TV): AudioService's preferred device for the media strategy, which
  *                           needs a system permission root has
+ *   f <0 down|1 up|2 move|3 cancel> <x> <y> <display>   one finger on the screen (hand gestures)
  *   p                       answers "pong"
  *
  * Original code for couch-phone. Nothing here is copied from another project.
@@ -82,6 +83,9 @@ public final class Injector {
             case "k":
                 key(Integer.parseInt(p[1]), Integer.parseInt(p[2]), p.length > 3 && "1".equals(p[3]), p.length > 4 ? Integer.parseInt(p[4]) : 0);
                 break;
+            case "f":
+                touch(Integer.parseInt(p[1]), Float.parseFloat(p[2]), Float.parseFloat(p[3]), Integer.parseInt(p[4]));
+                break;
             case "mm":
                 mouseMove(Integer.parseInt(p[1]), Float.parseFloat(p[2]), Float.parseFloat(p[3]));
                 break;
@@ -112,6 +116,29 @@ public final class Injector {
     private static void send(InputEvent e, int display) throws Exception {
         if (display >= 0) setDisplayId.invoke(e, display);
         inject.invoke(inputManager, e, MODE_ASYNC);
+    }
+
+    private static long touchDown;
+
+    /** One finger touching the screen at x, y (in that display's pixels). */
+    private static void touch(int action, float x, float y, int display) throws Exception {
+        long now = SystemClock.uptimeMillis();
+        if (action == MotionEvent.ACTION_DOWN) touchDown = now;
+        MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
+        props[0].id = 0;
+        props[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
+        coords[0].x = x;
+        coords[0].y = y;
+        coords[0].pressure = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL ? 0f : 1f;
+        coords[0].size = 1f;
+        MotionEvent e = MotionEvent.obtain(touchDown, now, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0,
+                InputDevice.SOURCE_TOUCHSCREEN, 0);
+        try {
+            send(e, display);
+        } finally {
+            e.recycle();
+        }
     }
 
     private static KeyEvent ev(long down, long now, int action, int code, int repeat, int flags, int meta) {

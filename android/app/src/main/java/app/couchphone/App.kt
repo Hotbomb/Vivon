@@ -21,6 +21,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
+import app.couchphone.gesture.Gestures
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
@@ -29,7 +30,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        Store.init(this); Root.init(this); Tv.init(this); Dex.init(this); TvScreen.init(this); Cursor.init(this)
+        Store.init(this); Root.init(this); Tv.init(this); Dex.init(this); TvScreen.init(this); Cursor.init(this); Gestures.init(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: Activity) { resumed++ }
             override fun onActivityPaused(a: Activity) { resumed-- }
@@ -133,12 +134,7 @@ class BridgeService : Service() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("bridge", "Couch Phone remote", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, SetupActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(this, "bridge").setContentTitle("Couch Phone")
-            .setContentText("Phone remote is on" + (App.lanAddress()?.let { " at http://$it:${Store.port}" } ?: ""))
-            .setSmallIcon(R.drawable.icon).setOngoing(true).setContentIntent(open).build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(1, n)
+        goForeground()
         val wm = applicationContext.getSystemService(WifiManager::class.java)
         @Suppress("DEPRECATION")
         wifiLock = runCatching { wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "couchphone").apply { acquire() } }.getOrNull()
@@ -148,7 +144,31 @@ class BridgeService : Service() {
         Now.start()
         Dex.watch()
         TvScreen.watch()
+        Gestures.apply()
         Thread { rootSetup() }.start()
+    }
+
+    /**
+     * The notification that keeps the service alive. Called again on every start: Android decides
+     * at that moment whether the service may use the camera while another app is in front (yes
+     * when the start came from an open Couch Phone screen, or from root), so the camera type is
+     * asked for again each time.
+     */
+    private fun goForeground() {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, SetupActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(this, "bridge").setContentTitle("Couch Phone")
+            .setContentText("Phone remote is on" + (App.lanAddress()?.let { " at http://$it:${Store.port}" } ?: "") +
+                (if (Gestures.on) ". Hand gestures are on (camera)." else ""))
+            .setSmallIcon(R.drawable.icon).setOngoing(true).setContentIntent(open).build()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val special = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                // Android 14 refuses the camera type without the permission, or from the background.
+                val camera = Gestures.on && Gestures.allowed
+                try { startForeground(1, n, if (camera) special or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else special) }
+                catch (e: Exception) { if (camera) startForeground(1, n, special) else throw e }
+            } else startForeground(1, n)
+        } catch (e: Exception) { Log.w("couchphone", "foreground: ${e.message}") }
     }
 
     /**
@@ -175,6 +195,7 @@ class BridgeService : Service() {
         RootInput.warmUp()
         // Bluetooth: the permissions to list, find and pair devices (granted with root, no pop-ups).
         Bt.grantPermissions()
+        if (Gestures.on) Gestures.rootAllow()
         Now.push()
     }
 
@@ -201,7 +222,10 @@ class BridgeService : Service() {
         }.start()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int { startServer(); return START_STICKY }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        goForeground(); startServer(); Gestures.apply()
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         server?.stop(); server = null

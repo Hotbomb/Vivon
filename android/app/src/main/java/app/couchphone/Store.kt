@@ -21,6 +21,7 @@ object Store {
     fun bool(key: String, def: Boolean = false) = prefs.getBoolean(key, def)
     fun putBool(key: String, v: Boolean) = prefs.edit().putBoolean(key, v).apply()
     fun int(key: String, def: Int) = prefs.getInt(key, def)
+    fun putInt(key: String, v: Int) = prefs.edit().putInt(key, v).apply()
 
     @Synchronized fun readJson(name: String): Any? = try {
         val f = File(dir, name)

@@ -15,6 +15,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import app.couchphone.gesture.Gestures
 
 /**
  * The "Couch Phone" screen in the app list, in couch-tv's setup colours. Shows the address to open
@@ -26,6 +27,8 @@ class SetupActivity : Activity() {
     private lateinit var code: TextView
     private lateinit var state: TextView
     private lateinit var homeButton: Button
+    private lateinit var gestures: Button
+    private lateinit var speed: Button
     private val tick = object : Runnable { override fun run() { refresh(); main.postDelayed(this, 1500) } }
     private val pinListener: (String?) -> Unit = { main.post { refresh() } }
 
@@ -54,6 +57,20 @@ class SetupActivity : Activity() {
         }
         val first = button("Open the home screen on the TV") { Thread { Dex.openHome() }.start() }
         col.addView(first)
+        gestures = button("") {
+            val on = !Gestures.on
+            Gestures.setOn(on)
+            // No root to allow the camera quietly: the camera check screen asks for it.
+            if (on && !Gestures.allowed && Root.available != true) startActivity(Intent(this, CameraCheckActivity::class.java))
+            refresh()
+        }
+        col.addView(gestures)
+        col.addView(button("Camera check: see what the camera sees") { startActivity(Intent(this, CameraCheckActivity::class.java)) })
+        speed = button("") {
+            val next = when (Store.int("gest_speed", 100)) { in 0..79 -> 100; in 80..120 -> 150; else -> 60 }
+            Store.putInt("gest_speed", next); Gestures.apply(); refresh()
+        }
+        col.addView(speed)
         col.addView(button("New phone code") { Auth.newPin(); refresh() })
         col.addView(button("Ask for root again") { Thread { Root.openShell(); RootInput.warmUp(); main.post { refresh() } }.start() })
         homeButton = button("") { if (HomeRole.held(this)) HomeRole.release(this) else HomeRole.request(this); main.postDelayed({ refresh() }, 1500) }
@@ -64,6 +81,9 @@ class SetupActivity : Activity() {
         col.addView(button("Forget all paired phones") { Auth.forgetAll(); refresh() })
         col.addView(text("The other phone must be on the same Wi-Fi. Each phone types the code once. " +
             "A code lasts 3 minutes and works once.", 14f, CREAM_2).apply { setPadding(0, px(18), 0, 0) })
+        col.addView(text("Hand gestures: wave an open hand to wake. Index finger up moves the pointer, pinch presses. " +
+            "Open hand swiped left is Back, held still is Play / Pause. Hold a fist to lock, and again to unlock. " +
+            "The camera's pictures stay on this phone and are not kept.", 14f, CREAM_2))
         col.addView(text("Version ${BuildConfig.VERSION_NAME}", 13f, CREAM_2))
         setContentView(ScrollView(this).apply { setBackgroundColor(GROUND); addView(col) })
         first.requestFocus()
@@ -91,7 +111,10 @@ class SetupActivity : Activity() {
         }
         val tv = Dex.tvDisplay()
         val dex = if (tv != null) "DeX: on, TV is display $tv." else "DeX: not on a TV right now. Keys go to this phone's screen."
-        state.text = "$root\n$dex\nPhones paired: ${Auth.phoneCount()}"
+        gestures.text = if (Gestures.on) "Hand gestures: on (tap to turn off)" else "Hand gestures: off (tap to turn on)"
+        speed.text = "Pointer speed: " + when (Store.int("gest_speed", 100)) { in 0..79 -> "slow"; in 80..120 -> "normal"; else -> "fast" }
+        val tools = if (ip != null) "\nTools page for your other phone: http://$ip:${Store.port}/tools" else ""
+        state.text = "$root\n$dex\n${Gestures.summary()}\nPhones paired: ${Auth.phoneCount()}$tools"
         // Optional: only the phone's own Home button. DeX opens Couch Phone on the TV either way.
         homeButton.text = if (HomeRole.held(this)) "Back to Samsung's home on this phone" else "Use as this phone's home app too"
     }
@@ -102,7 +125,7 @@ class SetupActivity : Activity() {
         /**
          * DeX has started: if this screen is open on the phone's own screen, close it. Samsung DeX
          * will not show an app on the TV while its window is on the phone ("designed for phone
-         * screen"), and the phone's screen goes off anyway. Opened again from DeX, it opens on the TV.
+         * screen"). Opened again from DeX, it opens on the TV.
          */
         fun closeOnPhone() {
             val a = shown?.get() ?: return

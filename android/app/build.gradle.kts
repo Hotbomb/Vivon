@@ -16,7 +16,12 @@ android {
         targetSdk = 34
         versionCode = vCode
         versionName = vName
+        // Native code (the hand model, the mouse helper): ARM phones only, no emulator builds.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+    // The hand model is read straight from the APK.
+    androidResources { noCompress += "task" }
+    testOptions { unitTests.isReturnDefaultValues = true }
     buildFeatures { buildConfig = true }
 
     // One release key for every build, so updates install over the old version.
@@ -63,6 +68,9 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     // The Couch TV browser: a script in every frame, players included (Apache-2.0).
     implementation("androidx.webkit:webkit:1.9.0")
+    // Hand gestures: Google's MediaPipe hand landmark model, run on the phone (Apache-2.0).
+    implementation("com.google.mediapipe:tasks-vision:0.10.14")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // The phone remote (remote/dist) and the TV home page (tv-home/web) live elsewhere in the repo.
@@ -83,7 +91,15 @@ val copyWeb by tasks.registering(Copy::class) {
         delete(layout.projectDirectory.dir("src/main/assets/www"))
     }
 }
-tasks.named("preBuild") { dependsOn(copyWeb) }
+// The hand model (android/models) goes in the APK's assets too. Its own task, after the web files,
+// because copyWeb empties assets/www first and the whole assets folder is not in git.
+val copyModel by tasks.registering(Copy::class) {
+    description = "Copies the hand landmark model into assets."
+    from(file("../models/hand_landmarker.task"))
+    into(layout.projectDirectory.dir("src/main/assets"))
+    doFirst { if (!file("../models/hand_landmarker.task").isFile) throw GradleException("No hand model at android/models/hand_landmarker.task.") }
+}
+tasks.named("preBuild") { dependsOn(copyWeb, copyModel) }
 
 // The Couch Remote app (../remote-app), built first and kept in the assets, so the TV hands out a
 // remote of the same version at /couch-remote.apk ("Connect a remote" on the TV home).

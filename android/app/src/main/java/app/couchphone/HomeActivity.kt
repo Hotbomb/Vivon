@@ -85,25 +85,49 @@ class HomeActivity : Activity() {
         shown = java.lang.ref.WeakReference(this)
         setContentView(w)
         hideBars()
+        meantForPhone = Dex.tvDisplay() == null
         noteDisplay()
         load()
     }
 
     private fun load() { web?.loadUrl("$base/tv/") }
 
-    override fun onResume() { super.onResume(); front = true; hideBars(); noteDisplay(); if (ready) js("window.tv && tv.resume()") }
+    override fun onResume() {
+        super.onResume(); front = true; hideBars(); noteDisplay()
+        App.startService(this)   // started from an open screen, the service may use the camera in the background
+        if (ready) js("window.tv && tv.resume()")
+    }
 
-    /** Remember which screen the home is on, so the remote's keys and apps go to the same one. */
+    /** Opened on purpose while no TV was plugged in: then the phone's own screen is the right place. */
+    private var meantForPhone = false
+    private var lastMove = 0L
+
+    /**
+     * Remember which screen the home is on, so the remote's keys and apps go to the same one, and
+     * keep this TV page off the phone's own screen (see [Phone]): there it looks like a dead black
+     * screen, because it is dark, full screen and only answers to arrow keys.
+     */
     private fun noteDisplay() {
         @Suppress("DEPRECATION") val id = windowManager.defaultDisplay?.displayId ?: return
-        if (id != android.view.Display.DEFAULT_DISPLAY) Dex.homeDisplay = id
+        if (id != android.view.Display.DEFAULT_DISPLAY) { Dex.homeDisplay = id; return }
+        if (Dex.tvDisplay() != null) {
+            // A TV is plugged in but the home is on the phone: give the phone its own home back and go to the TV.
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastMove < 10_000) return   // tried a moment ago: do not go round in circles
+            lastMove = now
+            Phone.showLauncher(this)
+            Thread { runCatching { Dex.openHome() } }.start()
+        } else if (!meantForPhone) {
+            // The TV went away and Android moved this page onto the phone: get out of the way.
+            runCatching { moveTaskToBack(true) }
+        }
     }
 
     override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); noteDisplay() }
     // the video background stops while an app is in front
     override fun onPause() { super.onPause(); front = false; js("window.tv && tv.pause && tv.pause()") }
     @Volatile private var front = false
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); js("window.tv && tv.home()") }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); meantForPhone = Dex.tvDisplay() == null; js("window.tv && tv.home()") }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (e.keyCode == KeyEvent.KEYCODE_BACK) { if (e.action == KeyEvent.ACTION_UP && ready) js("window.tv && tv.back()"); return true }
@@ -254,6 +278,16 @@ class HomeActivity : Activity() {
         fun refresh() {
             refresher.removeCallbacks(refreshNow)
             refresher.postDelayed(refreshNow, 400)
+        }
+
+        /** The TV's display went away: if Android moved the home onto the phone's screen, take it off again. */
+        fun checkPlace() { refresher.post { shown?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }?.noteDisplay() } }
+
+        /** For the report: which display the home page is on. */
+        fun where(): String {
+            val a = shown?.get() ?: return "not open"
+            @Suppress("DEPRECATION") val id = a.windowManager.defaultDisplay?.displayId
+            return "display $id" + (if (a.front) ", in front" else ", behind another app")
         }
 
         private val refresher = Handler(Looper.getMainLooper())

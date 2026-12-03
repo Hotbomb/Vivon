@@ -1,0 +1,175 @@
+package app.couchphone.gesture
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.util.Log
+import android.view.Display
+import app.couchphone.Cursor
+import app.couchphone.Dex
+import app.couchphone.Root
+import app.couchphone.RootInput
+import app.couchphone.Store
+import app.couchphone.Tv
+import org.json.JSONObject
+
+/**
+ * Hand gestures: the phone's camera watches for a hand and works the TV (see [GestureEngine] for
+ * the gestures). This ties the parts together: the camera, the engine, the pointer and badge on
+ * the TV, and the root helper that presses for real. Off until turned on in the Couch Phone screen.
+ * The pictures never leave the phone and are not kept.
+ */
+object Gestures : GestureOut {
+    private const val TAG = "couchphone.gestures"
+    private lateinit var app: Context
+    private val main = Handler(Looper.getMainLooper())
+    val engine = GestureEngine(this)
+    private var camera: HandCamera? = null
+    private var overlay: Overlay? = null
+
+    @Volatile private var displayId = Display.DEFAULT_DISPLAY
+    @Volatile private var displayChecked = 0L
+    @Volatile private var inputError: String? = null
+    @Volatile private var pointing = false
+    @Volatile private var mode = Mode.ASLEEP
+    @Volatile private var hint = Hint.NONE
+    @Volatile private var progress = 0f
+    @Volatile private var said: String? = null
+    @Volatile private var saidAt = 0L
+
+    val on get() = Store.bool("gest_on", false)
+    val allowed get() = app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    fun init(c: Context) {
+        app = c.applicationContext
+        overlay = Overlay(app)
+        camera = HandCamera(app, engine)
+    }
+
+    /** Starts or stops the camera to match the settings. Safe to call as often as you like. */
+    fun apply() {
+        engine.speed = Store.int("gest_speed", 100).coerceIn(30, 300) / 100f
+        engine.swipeOn = Store.bool("gest_swipe", true)
+        engine.palmOn = Store.bool("gest_palm", true)
+        engine.fistOn = Store.bool("gest_fist", true)
+        refreshDisplay()
+        val cam = camera ?: return
+        if (on || cam.onPreview != null) cam.start() else { cam.stop(); overlay?.remove() }
+        if (!on) overlay?.remove()
+    }
+
+    fun setOn(v: Boolean) {
+        Store.putBool("gest_on", v)
+        apply()
+        if (v) Thread { rootAllow() }.start()
+    }
+
+    /** Which camera, or the picture's turn, changed. */
+    fun restartCamera() { camera?.restart() }
+
+    /** The camera check screen: [listener] gets small pictures with the hand drawn on. Null when it closes. */
+    fun check(listener: ((Preview) -> Unit)?) { camera?.onPreview = listener; apply() }
+
+    /**
+     * With root: allow the camera without a question on the phone's screen, and start the service
+     * again from root. A service started by root may use the camera while another app is in front;
+     * one started at boot may not.
+     */
+    fun rootAllow() {
+        if (Root.available != true) return
+        val p = app.packageName
+        Root.shOrNull("pm grant $p android.permission.CAMERA; appops set $p SYSTEM_ALERT_WINDOW allow; " +
+            "am start-foreground-service -n $p/app.couchphone.BridgeService 2>&1")?.let {
+            if (it.contains("Error") || it.contains("Exception")) Log.w(TAG, "root allow: ${it.trim().take(200)}")
+        }
+    }
+
+    private fun refreshDisplay() {
+        displayChecked = SystemClock.uptimeMillis()
+        runCatching {
+            val id = Dex.target()
+            val d = app.getSystemService(DisplayManager::class.java).getDisplay(id) ?: return
+            val m = DisplayMetrics()
+            @Suppress("DEPRECATION") d.getRealMetrics(m)
+            displayId = id; engine.screenW = m.widthPixels; engine.screenH = m.heightPixels
+        }
+    }
+
+    fun status(): Map<String, Any?> = mapOf(
+        "on" to on, "allowed" to allowed, "camera" to (camera?.state ?: "off"), "fps" to (camera?.fps ?: 0),
+        "picture" to camera?.size?.let { "${it.width}x${it.height}" },
+        "mode" to engine.mode.name.lowercase(), "shape" to engine.stable.name.lowercase(),
+        "speed" to Store.int("gest_speed", 100), "swipe" to Store.bool("gest_swipe", true), "palm" to Store.bool("gest_palm", true),
+        "fist" to Store.bool("gest_fist", true), "back_camera" to Store.bool("gest_back_camera", false), "turn" to Store.int("gest_rot", 0),
+        "display" to displayId, "screen" to "${engine.screenW}x${engine.screenH}",
+        "error" to (overlay?.error ?: inputError))
+
+    /** One line for the Couch Phone screen. */
+    fun summary(): String {
+        if (!on) return "Hand gestures: off."
+        val cam = camera?.state ?: "off"
+        if (cam != "on") return "Hand gestures: on. Camera: $cam"
+        val what = when (engine.mode) { Mode.AWAKE -> "awake"; Mode.LOCKED -> "locked (hold a fist to unlock)"; Mode.ASLEEP -> "asleep (wave to wake)" }
+        return "Hand gestures: on, $what." + ((overlay?.error ?: inputError)?.let { "\n$it" } ?: "")
+    }
+
+    // ---------------------------------------------------------------- what the engine asks for (camera thread)
+
+    override fun pointer(x: Float, y: Float, visible: Boolean, pressed: Boolean) {
+        if (!on) return
+        if (visible && SystemClock.uptimeMillis() - displayChecked > 2000) refreshDisplay()
+        // One pointer on the TV at a time: the remote's own pointer (Cursor.kt) steps aside.
+        if (visible && !pointing) runCatching { Cursor.handle(JSONObject().put("show", false)) }
+        pointing = visible
+        overlay?.pointer(displayId, x, y, visible, pressed)
+    }
+
+    override fun touch(action: Int, x: Float, y: Float) {
+        if (!on) return
+        try { RootInput.touch(action, x, y, displayId); inputError = null }
+        catch (e: Exception) { inputError = e.message; Log.w(TAG, "touch: ${e.message}") }
+    }
+
+    override fun key(name: String) {
+        if (!on) return
+        try { Tv.key(name); inputError = null }
+        catch (e: Exception) { inputError = e.message; Log.w(TAG, "key $name: ${e.message}") }
+    }
+
+    override fun say(text: String) {
+        said = text; saidAt = SystemClock.uptimeMillis()
+        show()
+        main.postDelayed(showAgain, SAY_MS + 50)
+    }
+
+    override fun state(mode: Mode, hint: Hint, progress: Float) {
+        this.mode = mode; this.hint = hint; this.progress = progress
+        show()
+    }
+
+    private val showAgain = Runnable { show() }
+
+    /** The badge: a hold in progress first, then the word just said, then the mode. Nothing while asleep with no hand up. */
+    private fun show() {
+        val o = overlay ?: return
+        if (!on) { o.badge(displayId, null, 0, 0f); return }
+        val word = said?.takeIf { SystemClock.uptimeMillis() - saidAt < SAY_MS }
+        when {
+            hint == Hint.HOLD_PAUSE -> o.badge(displayId, "Hold to play or pause", Overlay.AMBER, progress)
+            hint == Hint.HOLD_LOCK -> o.badge(displayId, "Hold to lock", Overlay.RED, progress)
+            hint == Hint.HOLD_UNLOCK -> o.badge(displayId, "Hold to unlock", Overlay.GREEN, progress)
+            word != null -> o.badge(displayId, word, if (word == "Locked") Overlay.RED else Overlay.AMBER, 0f)
+            mode == Mode.AWAKE -> o.badge(displayId, "Hand remote on", Overlay.GREEN, 0f)
+            mode == Mode.LOCKED && hint == Hint.LOCKED_HAND -> o.badge(displayId, "Locked. Hold a fist to unlock", Overlay.RED, 0f)
+            mode == Mode.ASLEEP && hint == Hint.WAVE -> o.badge(displayId, "Wave to wake", Overlay.GREY, 0f)
+            else -> o.badge(displayId, null, 0, 0f)
+        }
+    }
+
+    private const val SAY_MS = 1400L
+}

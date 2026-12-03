@@ -123,9 +123,51 @@ same after 15 to 90 minutes.
 **Battery:** the phone's battery shows in the top right corner of the TV home (green while it
 charges, red when low).
 
-**The phone's own screen** goes fully off while DeX is on the TV (the phone stays awake, so the TV
-keeps going), and comes back when you unplug. Apps that were open on the phone move to the TV when
-you open them from the home. Both need root.
+**The phone's own screen** stays a normal phone screen while the TV shows Couch Phone: you can
+unlock it, open the quick panel, change the sound output, use any app. Its **lock button darkens
+and locks only the phone**; the TV keeps going (the picture may blink once). Press the lock button
+again to light the phone. Android itself puts the whole phone to sleep on that press, TV included,
+so Couch Phone wakes it at once and powers off only the phone's own panel (needs root). If the TV
+shows a lock screen after the press, set the phone's screen lock to Swipe or None. Apps that were
+open on the phone move to the TV when you open them from the home.
+
+If you would rather have the phone's screen dark from the moment the TV is plugged in, choose
+**Phone screen: Off** under TV screen on the remote; the lock button still lights it.
+
+**Tools page:** `http://<the S10e's address>:5400/tools` on your other phone has the hand gesture
+switches, the lock button switch, **Show the phone's home screen** (lights a black or stuck phone
+screen) and a screen report to copy if something is wrong.
+
+## Hand gestures (the phone's camera as the remote)
+
+The S10e's camera can watch your hand and work the TV. It is off until you turn it on: open
+**Couch Phone** on the S10e and tap **Hand gestures**, or use the tools page. With root the camera
+is allowed by itself; without it, tap **Camera check** once and allow the camera.
+
+| Do this | It does |
+| --- | --- |
+| Wave an open hand side to side | Wakes the hand remote (a badge shows top right on the TV) |
+| Index finger up, move your hand | Moves the pointer |
+| Pinch thumb and index finger | Presses where the pointer is |
+| Hold the pinch and move | Drags, which scrolls lists and pages |
+| Open hand, swipe to the left | Back |
+| Open hand, held still for a second | Play / Pause |
+| Fist, held still for a second | Locks the hand remote; the same again unlocks it |
+
+It falls asleep after 10 seconds with no hand in view, so nothing happens by accident; wave to wake
+it again.
+
+**Where to put the phone:** on a stand right under or beside the TV, upright or on its side, the
+**front camera facing the couch**, about chest to head height, 1.5 to 3 metres from you. Keep some
+light on in the room, and no bright window or lamp behind you. Keep the charger in: the camera
+uses power. Hold your hand up beside your shoulder with the fingers pointing up.
+
+**Camera check** (on the Couch Phone screen) shows what the camera sees with your hand drawn on
+it, the shape it reads, and how big your hand is in the picture. If the picture is sideways or
+upside down, tap **Turn the picture**. To use the back camera instead, tap **Camera**.
+
+The pictures are worked on inside the phone, never sent anywhere and never kept. The hand model is
+Google's MediaPipe Hand Landmarker.
 
 **TV screen** (on the remote, pull down for the TV sheet): the resolution DeX draws at, text and
 icon size, and the phone's screen on or off. If the picture looks soft, also check the TV: set its

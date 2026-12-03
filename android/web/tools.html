@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Couch Phone tools</title>
+<script src="/ontv/shim.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 20px 16px 40px; background: #0d1e19; color: #f2ead8; font: 16px/1.45 -apple-system, system-ui, sans-serif; }
+  main { max-width: 460px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 28px 0 8px; }
+  p { color: #bdb6a7; margin: 0 0 12px; }
+  button, a.btn { display: block; width: 100%; box-sizing: border-box; margin: 0 0 10px; padding: 14px; border: 0; border-radius: 12px;
+    background: #131614; color: #f2ead8; font: inherit; font-weight: 600; text-align: center; text-decoration: none; }
+  button.on { background: #ffb52e; color: #111; }
+  .row { display: flex; gap: 8px; }
+  .row button { flex: 1; }
+  #state, #note { min-height: 22px; color: #ffb52e; margin: 0 0 12px; white-space: pre-line; }
+  ul { color: #bdb6a7; padding-left: 20px; margin: 0 0 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Couch Phone tools</h1>
+  <p>For the phone that is plugged into the TV. Use this page from your other phone.</p>
+  <div id="note" role="status"></div>
+
+  <h2>Hand gestures</h2>
+  <div id="state" role="status">Checking…</div>
+  <button id="on">Hand gestures</button>
+  <p>Pointer speed</p>
+  <div class="row">
+    <button data-speed="60">Slow</button><button data-speed="100">Normal</button><button data-speed="150">Fast</button>
+  </div>
+  <p>Gestures</p>
+  <button data-flag="swipe">Swipe left for Back</button>
+  <button data-flag="palm">Open hand held still for Play / Pause</button>
+  <button data-flag="fist">Fist held still to lock and unlock</button>
+  <p>Camera</p>
+  <div class="row">
+    <button id="camera">Camera</button><button id="turn">Turn the picture</button>
+  </div>
+  <ul>
+    <li>Wave an open hand: wake up.</li>
+    <li>Index finger up, move your hand: move the pointer.</li>
+    <li>Pinch thumb and index finger: press. Hold the pinch and move: drag or scroll.</li>
+    <li>Open hand, swipe left: Back. Open hand held still: Play / Pause.</li>
+    <li>Fist held still: lock. Again: unlock.</li>
+  </ul>
+
+  <h2>The phone's own screen</h2>
+  <p>While the TV shows Couch Phone, the phone stays a normal phone. Its lock button darkens and locks only the phone; press it again to light the phone. If the phone's screen is black or stuck, the button below lights it and puts its normal home screen in front. The TV is left alone.</p>
+  <button id="lockonly">Lock button</button>
+  <button id="darkstart">When the TV is plugged in</button>
+  <button id="phone">Show the phone's home screen</button>
+  <button id="tv">Open Couch Phone on the TV</button>
+  <a class="btn" href="/api/diag" target="_blank" rel="noopener">Screen report (to copy and send)</a>
+</main>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var state = null;
+
+  function call(method, path, body) {
+    return fetch(path, { method: method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) { return r.json(); });
+  }
+  function note(t) { $('note').textContent = t || ''; }
+
+  function paint(s) {
+    state = s;
+    $('on').textContent = s.on ? 'Hand gestures: on (tap to turn off)' : 'Hand gestures: off (tap to turn on)';
+    $('on').className = s.on ? 'on' : '';
+    var line = !s.on ? 'Off.' : s.camera !== 'on' ? 'Camera: ' + s.camera
+      : 'Camera on, ' + s.fps + ' looks a second. Remote: ' + s.mode + '. Hand shape: ' + s.shape + '.';
+    if (s.error) line += '\n' + s.error;
+    $('state').textContent = line;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-speed]'), function (b) {
+      var v = +b.getAttribute('data-speed');
+      b.className = (v === 100 ? s.speed >= 80 && s.speed <= 120 : v < 100 ? s.speed < 80 : s.speed > 120) ? 'on' : '';
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-flag]'), function (b) { b.className = s[b.getAttribute('data-flag')] ? 'on' : ''; });
+    $('camera').textContent = s.back_camera ? 'Camera: back' : 'Camera: front';
+  }
+
+  function load() {
+    return call('GET', '/api/gestures').then(function (j) { if (j.ok) paint(j); else $('state').textContent = j.error || 'No answer.'; })
+      .catch(function () { $('state').textContent = 'Can’t reach the phone at the TV. Same Wi-Fi?'; });
+  }
+  function save(body) { return call('POST', '/api/gestures', body).then(function (j) { if (j.ok) paint(j); else note(j.error); }).catch(function () { note('Can’t reach the phone at the TV.'); }); }
+
+  $('on').onclick = function () { if (state) save({ on: !state.on }); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-speed]'), function (b) { b.onclick = function () { save({ speed: +b.getAttribute('data-speed') }); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-flag]'), function (b) {
+    b.onclick = function () { if (!state) return; var k = b.getAttribute('data-flag'), o = {}; o[k] = !state[k]; save(o); };
+  });
+  $('camera').onclick = function () { if (state) save({ back_camera: !state.back_camera }); };
+  $('turn').onclick = function () { if (state) save({ turn: ((state.turn || 0) + 90) % 360 }); };
+  $('phone').onclick = function () {
+    note('Asking…');
+    call('POST', '/api/phone/home').then(function (j) { note(j.ok ? j.note : j.error); }).catch(function () { note('Can’t reach the phone at the TV.'); });
+  };
+  $('tv').onclick = function () {
+    call('POST', '/api/home/open').then(function (j) { note(j.ok ? 'Opened on the TV.' : j.error); }).catch(function () { note('Can’t reach the phone at the TV.'); });
+  };
+
+  var disp = null;
+  function paintDisp(j) {
+    disp = j;
+    $('lockonly').textContent = 'Lock button: ' + (j.lock_phone_only ? 'darkens only the phone, the TV keeps going' : 'puts the phone and the TV to sleep');
+    $('darkstart').textContent = 'When the TV is plugged in: phone screen ' + (j.phone_screen_off ? 'goes dark (lock button lights it)' : 'stays on');
+  }
+  function loadDisp() { return call('GET', '/api/display').then(function (j) { if (j.ok) paintDisp(j); }).catch(function () {}); }
+  function saveDisp(body) { return call('POST', '/api/display', body).then(function (j) { if (j.ok) paintDisp(j); else note(j.error); }).catch(function () { note('Can’t reach the phone at the TV.'); }); }
+  $('lockonly').onclick = function () { if (disp) saveDisp({ lock_phone_only: !disp.lock_phone_only }); };
+  $('darkstart').onclick = function () { if (disp) saveDisp({ phone_screen_off: !disp.phone_screen_off }); };
+  loadDisp();
+
+  load();
+  setInterval(function () { if (!document.hidden) load(); }, 2000);
+})();
+</script>
+</body>
+</html>

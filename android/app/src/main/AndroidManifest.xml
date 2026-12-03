@@ -23,9 +23,13 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />
+    <!-- hand gestures: the camera watches for a hand (off until turned on; pictures stay on the phone) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <application
         android:name=".App"
@@ -85,10 +89,26 @@
             <meta-data android:name="com.samsung.android.dex.launchheight" android:value="0" />
         </activity>
 
+        <!-- Camera check for hand gestures: what the camera sees, with the hand drawn on. -->
+        <activity
+            android:name=".CameraCheckActivity"
+            android:exported="false"
+            android:taskAffinity="app.couchphone.setup"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density" />
+
+        <!-- What the home alias opens: with the TV plugged in the phone keeps its normal home screen. -->
+        <activity
+            android:name=".PhoneHomeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:stateNotNeeded="true"
+            android:taskAffinity="app.couchphone.phonehome"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Registers as a home app (launcher), so it can also be the phone's own home. -->
         <activity-alias
             android:name=".HomeAlias"
-            android:targetActivity=".HomeActivity"
+            android:targetActivity=".PhoneHomeActivity"
             android:enabled="true"
             android:exported="true">
             <intent-filter>
@@ -106,7 +126,7 @@
         <service
             android:name=".BridgeService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|camera">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local-network server for a phone remote control of the TV" />

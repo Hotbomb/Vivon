@@ -19,5 +19,9 @@ Libraries: NanoHTTPD (BSD-3-Clause) for the web server, and LSPosed's HiddenApiB
 (Apache-2.0, https://github.com/LSPosed/AndroidHiddenApiBypass) for Android's hidden Bluetooth
 unpair and connect calls.
 
+Hand gestures (`android/app/src/main/java/app/couchphone/gesture/`) are original code. They use
+Google's MediaPipe Tasks Vision library and its Hand Landmarker model
+(`android/models/hand_landmarker.task`, both Apache-2.0, https://github.com/google-ai-edge/mediapipe).
+
 No code is taken from Projectivy Launcher or KDE Connect. Their features are only used as ideas
 and are implemented from scratch here.

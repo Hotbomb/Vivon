@@ -1,0 +1,346 @@
+package app.couchphone.gesture
+
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+enum class Mode {
+    /** Nothing happens until a wave (or a held fist, which locks). */
+    ASLEEP,
+    /** Gestures work. Goes back to sleep after a while with no hand up. */
+    AWAKE,
+    /** Everything is ignored except a held fist, which unlocks. Does not time out. */
+    LOCKED,
+}
+
+/** What the corner badge on the TV should say besides the mode. */
+enum class Hint { NONE, WAVE, HOLD_PAUSE, HOLD_LOCK, HOLD_UNLOCK, LOCKED_HAND }
+
+/** What the gestures do. The engine only decides; this carries it out. */
+interface GestureOut {
+    /** The pointer on the TV, in screen pixels. */
+    fun pointer(x: Float, y: Float, visible: Boolean, pressed: Boolean)
+    /** A finger on the TV's screen at the pointer: [DOWN], [MOVE], [UP] or [CANCEL]. */
+    fun touch(action: Int, x: Float, y: Float)
+    /** A remote key: "back" or "play_pause". */
+    fun key(name: String)
+    /** A word to flash on the TV: what was just understood. */
+    fun say(text: String)
+    fun state(mode: Mode, hint: Hint, progress: Float)
+
+    companion object { const val DOWN = 0; const val UP = 1; const val MOVE = 2; const val CANCEL = 3 }
+}
+
+/**
+ * Turns hands seen by the camera into pointer moves, presses and keys.
+ *
+ *   wave an open hand            wake up
+ *   index finger up, move        move the pointer
+ *   pinch thumb and index        press (hold and move to drag or scroll)
+ *   open hand, swipe left        Back
+ *   open hand, held still        Play / Pause
+ *   fist, held still             lock, and again to unlock
+ *
+ * Call [frame] once per camera frame, with the hand or null. No Android here, so it runs in tests.
+ */
+class GestureEngine(private val out: GestureOut) {
+    var mode = Mode.ASLEEP; private set
+
+    // Settings. Read on the camera thread, set from anywhere.
+    @Volatile var speed = 1f
+    @Volatile var swipeOn = true
+    @Volatile var palmOn = true
+    @Volatile var fistOn = true
+    @Volatile var screenW = 1920
+    @Volatile var screenH = 1080
+
+    /** The last frame's reading, for the camera check screen. */
+    @Volatile var last: Reading? = null; private set
+    @Volatile var stable = Pose.OTHER; private set
+
+    private var lastHandT = -100_000L
+    private var sRef = 1f             // the palm's length in pixels, smoothed
+    private var pinchLatch = false
+    private var lastRaw = Pose.OTHER
+    private var rawCount = 0
+    private var lastIntent = 0L
+    private var wokeAt = 0L
+
+    // pointer
+    private var px = -1f; private var py = -1f
+    private val fx = OneEuro(); private val fy = OneEuro()
+    private var following = false
+    private var ax = 0f; private var ay = 0f
+    private var lastPointT = -100_000L
+    private var lastPointerT = -100_000L
+    private var shownVisible = false; private var shownPressed = false; private var shownX = -1f; private var shownY = -1f
+
+    // press
+    private var touching = false
+    private var dragging = false
+    private var pinchAx = 0f; private var pinchAy = 0f
+    private var lastTouchEnd = -100_000L
+
+    // holds (open hand: pause, fist: lock)
+    private var holdPose = Pose.OTHER
+    private var holdStart = 0L
+    private var holdX = 0f; private var holdY = 0f
+    private var mustRelease = false    // a hold fired: the hand must let go before the next one
+    private var holdBlockUntil = 0L
+
+    // swipe
+    private class Dot(val t: Long, val x: Float, val y: Float)
+    private val trail = ArrayDeque<Dot>()          // where the open hand has just been
+    private var swipeT = -1L                       // a swipe waiting to be confirmed, or -1
+    private var swipeMinX = 0f
+    private var swipeBlockUntil = 0L
+
+    // wave
+    private var waveHas = false
+    private var waveDir = 0
+    private var waveMin = 0f; private var waveMax = 0f; private var waveExt = 0f
+    private var waveT0 = 0L; private var waveLastT = -100_000L
+    private var waveTurns = 0
+
+    private var shownMode: Mode? = null; private var shownHint = Hint.NONE; private var shownProgress = -1f
+
+    fun frame(t: Long, hand: Hand?) {
+        var r: Reading? = null
+        if (hand != null) {
+            if (t - lastHandT > NEW_HAND_MS) { sRef = hand.size; pinchLatch = false; following = false }
+            else sRef += 0.15f * (hand.size - sRef)
+            lastHandT = t
+            r = Poses.read(hand, pinchLatch)
+            pinchLatch = r.pinched
+            last = r
+            val raw = if (r.upright) r.pose else Pose.OTHER
+            if (raw == lastRaw) { if (++rawCount >= STABLE_FRAMES) stable = raw } else { lastRaw = raw; rawCount = 1 }
+            if (r.upright && stable != Pose.OTHER) lastIntent = t
+        } else if (t - lastHandT > LOST_MS) {
+            // Gone for longer than a blink: forget the shape. (A blink keeps it, so a drag survives.)
+            stable = Pose.OTHER; lastRaw = Pose.OTHER; rawCount = 0; pinchLatch = false; following = false; last = null
+        }
+
+        val held = holds(t, hand)
+        when (mode) {
+            Mode.ASLEEP -> wave(t, hand, r)
+            Mode.AWAKE -> {
+                point(t, hand, r)
+                swipe(t, hand, r)
+                if (!touching && t - lastIntent > SLEEP_MS) { mode = Mode.ASLEEP; resetWave(); following = false }
+            }
+            Mode.LOCKED -> {}
+        }
+        showPointer(t)
+        report(hand, r, held)
+    }
+
+    // ---------------------------------------------------------------- wake
+
+    private fun resetWave() { waveHas = false; waveDir = 0; waveTurns = 0 }
+
+    /** Asleep: an open hand going one way, back, and again (three strokes) wakes. */
+    private fun wave(t: Long, hand: Hand?, r: Reading?) {
+        if (hand == null || r == null || !r.openish || !r.upright) {
+            if (t - waveLastT > WAVE_GAP_MS) resetWave()
+            return
+        }
+        waveLastT = t
+        val x = hand.cx
+        val stroke = WAVE_STROKE * sRef
+        if (waveDir == 0) {
+            if (!waveHas) { waveHas = true; waveMin = x; waveMax = x; waveTurns = 0; return }
+            waveMin = min(waveMin, x); waveMax = max(waveMax, x)
+            if (x - waveMin >= stroke) { waveDir = 1; waveExt = x; waveT0 = t }
+            else if (waveMax - x >= stroke) { waveDir = -1; waveExt = x; waveT0 = t }
+            return
+        }
+        if (t - waveT0 > WAVE_MS) { resetWave(); return }
+        if (waveDir == 1) {
+            if (x > waveExt) waveExt = x else if (waveExt - x >= stroke) { waveDir = -1; waveExt = x; waveTurns++ }
+        } else {
+            if (x < waveExt) waveExt = x else if (x - waveExt >= stroke) { waveDir = 1; waveExt = x; waveTurns++ }
+        }
+        if (waveTurns >= 2) wake(t, "Ready")
+    }
+
+    private fun wake(t: Long, word: String) {
+        mode = Mode.AWAKE
+        wokeAt = t; lastIntent = t
+        resetWave(); trail.clear(); swipeT = -1
+        holdPose = Pose.OTHER; holdBlockUntil = t + AFTER_WAKE_MS
+        swipeBlockUntil = t + AFTER_WAKE_MS
+        following = false
+        out.say(word)
+    }
+
+    // ---------------------------------------------------------------- pointer and press
+
+    private fun point(t: Long, hand: Hand?, r: Reading?) {
+        if (hand == null || r == null) {
+            if (touching && t - lastHandT > LOST_MS) { touching = false; dragging = false; out.touch(GestureOut.CANCEL, px, py) }
+            return
+        }
+        val control = touching || stable == Pose.POINT || stable == Pose.PINCH
+        if (!control) { following = false; return }
+        if (px < 0f) { px = screenW / 2f; py = screenH / 2f }
+        lastPointerT = t
+
+        var dx = 0f; var dy = 0f
+        if (!following) {
+            fx.reset(); fy.reset(); following = true
+            ax = fx.filter(hand.cx, t, sRef); ay = fy.filter(hand.cy, t, sRef)
+        } else {
+            val nx = fx.filter(hand.cx, t, sRef); val ny = fy.filter(hand.cy, t, sRef)
+            // One third of the screen's width per palm length: about 30 cm of hand crosses the screen.
+            val gain = screenW / 3f * speed / sRef
+            dx = (nx - ax) * gain; dy = (ny - ay) * gain
+            ax = nx; ay = ny
+        }
+
+        if (!touching) {
+            val armed = t - lastPointT <= ARM_MS || t - lastTouchEnd <= ARM_MS
+            if (stable == Pose.PINCH && armed) {
+                touching = true; dragging = false; pinchAx = ax; pinchAy = ay
+                out.touch(GestureOut.DOWN, px, py)
+            } else if (stable == Pose.POINT) {
+                lastPointT = t
+                // Fingers closing for a pinch: hold the pointer still so the press lands where it was aimed.
+                if (r.pinch2 >= Poses.PINCH_OFF_2D) move(dx, dy)
+            }
+        } else if (stable != Pose.PINCH) {
+            touching = false; dragging = false; lastTouchEnd = t; lastPointT = t
+            out.touch(GestureOut.UP, px, py)
+        } else if (!dragging) {
+            // A press stays a clean tap until the hand has really moved: then it becomes a drag.
+            val mx = ax - pinchAx; val my = ay - pinchAy
+            if (sqrt(mx * mx + my * my) > DRAG_START * sRef) dragging = true
+        } else if (dx != 0f || dy != 0f) {
+            move(dx, dy)
+            out.touch(GestureOut.MOVE, px, py)
+        }
+    }
+
+    private fun move(dx: Float, dy: Float) {
+        px = (px + dx).coerceIn(0f, screenW - 1f)
+        py = (py + dy).coerceIn(0f, screenH - 1f)
+    }
+
+    private fun showPointer(t: Long) {
+        val visible = mode == Mode.AWAKE && px >= 0f && t - lastPointerT < POINTER_HIDE_MS
+        if (visible != shownVisible || touching != shownPressed || (visible && (px != shownX || py != shownY))) {
+            shownVisible = visible; shownPressed = touching; shownX = px; shownY = py
+            out.pointer(px, py, visible, touching)
+        }
+    }
+
+    // ---------------------------------------------------------------- open hand: swipe left for Back
+
+    private fun swipe(t: Long, hand: Hand?, r: Reading?) {
+        val open = hand != null && r != null && r.openish && r.upright
+        if (swipeT >= 0) {
+            // Waiting a moment: a hand that comes straight back was a wave, not a swipe.
+            if (open && hand!!.cx - swipeMinX >= SWIPE_RETURN * sRef) { swipeT = -1; swipeBlockUntil = t + 600; trail.clear(); return }
+            if (open) swipeMinX = min(swipeMinX, hand!!.cx)
+            if (t - swipeT >= SWIPE_CONFIRM_MS) {
+                swipeT = -1; swipeBlockUntil = t + SWIPE_AGAIN_MS; trail.clear()
+                holdPose = Pose.OTHER; holdBlockUntil = t + SWIPE_AGAIN_MS
+                out.key("back"); out.say("Back")
+            }
+            return
+        }
+        if (!open) { while (trail.isNotEmpty() && t - trail.first().t > SWIPE_MS) trail.removeFirst(); return }
+        val x = hand!!.cx; val y = hand.cy
+        while (trail.isNotEmpty() && t - trail.first().t > SWIPE_MS) trail.removeFirst()
+        if (swipeOn && !touching && t >= swipeBlockUntil) {
+            for (p in trail) {
+                val gone = p.x - x
+                if (gone >= SWIPE_DIST * sRef && abs(p.y - y) <= 0.6f * gone) { swipeT = t; swipeMinX = x; break }
+            }
+        }
+        trail.addLast(Dot(t, x, y))
+    }
+
+    // ---------------------------------------------------------------- holds: open hand pauses, fist locks
+
+    /** Returns which hold is in progress (for the badge), and fires it when its time is up. */
+    private fun holds(t: Long, hand: Hand?): Pose {
+        val pose = when {
+            hand == null -> Pose.OTHER
+            stable == Pose.FIST && fistOn -> Pose.FIST
+            stable == Pose.OPEN && palmOn && mode == Mode.AWAKE && swipeT < 0 -> Pose.OPEN
+            else -> Pose.OTHER
+        }
+        if (pose == Pose.OTHER) {
+            // A blink of the camera does not restart a hold; really letting go does.
+            if (hand != null || t - lastHandT > LOST_MS) { holdPose = Pose.OTHER; mustRelease = false }
+            return if (mustRelease) Pose.OTHER else holdPose
+        }
+        hand!!
+        if (mustRelease || t < holdBlockUntil) { holdPose = Pose.OTHER; return Pose.OTHER }
+        val room = (if (pose == Pose.FIST) 0.6f else 0.45f) * sRef
+        if (pose != holdPose) { holdPose = pose; holdStart = t; holdX = hand.cx; holdY = hand.cy }
+        else if (abs(hand.cx - holdX) > room || abs(hand.cy - holdY) > room) { holdStart = t; holdX = hand.cx; holdY = hand.cy }
+        val need = if (pose == Pose.FIST) FIST_MS else PALM_MS
+        if (t - holdStart >= need) {
+            mustRelease = true; holdBlockUntil = t + HOLD_AGAIN_MS
+            if (pose == Pose.FIST) toggleLock(t) else { trail.clear(); out.key("play_pause"); out.say("Play / Pause") }
+            return Pose.OTHER
+        }
+        return pose
+    }
+
+    private fun toggleLock(t: Long) {
+        if (touching) { touching = false; dragging = false; out.touch(GestureOut.CANCEL, px, py) }
+        if (mode == Mode.LOCKED) wake(t, "Unlocked")
+        else { mode = Mode.LOCKED; following = false; trail.clear(); swipeT = -1; resetWave(); out.say("Locked") }
+    }
+
+    // ---------------------------------------------------------------- the badge
+
+    private fun report(hand: Hand?, r: Reading?, held: Pose) {
+        var progress = 0f
+        val hint = when {
+            held == Pose.FIST -> if (mode == Mode.LOCKED) Hint.HOLD_UNLOCK else Hint.HOLD_LOCK
+            held == Pose.OPEN -> Hint.HOLD_PAUSE
+            mode == Mode.LOCKED && hand != null && r != null && r.upright -> Hint.LOCKED_HAND
+            mode == Mode.ASLEEP && r != null && r.openish && r.upright -> Hint.WAVE
+            else -> Hint.NONE
+        }
+        if (held != Pose.OTHER) {
+            val need = if (held == Pose.FIST) FIST_MS else PALM_MS
+            // The bar starts a little late so a hand only passing through shows nothing.
+            progress = ((lastHandT - holdStart - HOLD_SHOW_MS).toFloat() / (need - HOLD_SHOW_MS)).coerceIn(0f, 1f)
+            progress = (progress * 20).toInt() / 20f
+        }
+        val h = if (held != Pose.OTHER && progress <= 0f) (if (mode == Mode.LOCKED && hand != null) Hint.LOCKED_HAND else Hint.NONE) else hint
+        if (mode != shownMode || h != shownHint || progress != shownProgress) {
+            shownMode = mode; shownHint = h; shownProgress = progress
+            out.state(mode, h, progress)
+        }
+    }
+
+    companion object {
+        const val STABLE_FRAMES = 2       // a shape counts once seen this many frames running
+        const val NEW_HAND_MS = 500L      // no hand for this long: the next one is a new hand
+        const val LOST_MS = 400L          // no hand for this long ends a press and forgets the shape
+        const val SLEEP_MS = 10_000L      // awake with no hand up for this long: asleep
+        const val AFTER_WAKE_MS = 1500L   // just woken: the tail of the wave is not a swipe or a hold
+        const val POINTER_HIDE_MS = 4000L
+        const val ARM_MS = 700L           // a pinch presses only this soon after pointing
+        const val DRAG_START = 0.22f      // palm lengths the hand must move for a press to become a drag
+        const val WAVE_STROKE = 0.6f      // palm lengths per stroke of a wave
+        const val WAVE_MS = 2500L
+        const val WAVE_GAP_MS = 700L
+        const val SWIPE_DIST = 1.8f       // palm lengths to the left
+        const val SWIPE_MS = 550L         // within this long
+        const val SWIPE_CONFIRM_MS = 250L
+        const val SWIPE_RETURN = 1.0f     // coming back this far cancels it
+        const val SWIPE_AGAIN_MS = 900L
+        const val PALM_MS = 900L
+        const val FIST_MS = 1000L
+        const val HOLD_SHOW_MS = 250L
+        const val HOLD_AGAIN_MS = 1500L
+    }
+}
