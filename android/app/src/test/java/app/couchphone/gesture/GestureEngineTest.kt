@@ -15,11 +15,11 @@ class GestureEngineTest {
     private val step = 33L           // 30 frames a second
 
     /** Shows the engine a hand (or none) for [ms], its wrist moving from ([x0], [y0]) to ([x1], [y1]). */
-    private fun show(shape: Shape?, ms: Long, x0: Float = 600f, y0: Float = 400f, x1: Float = x0, y1: Float = y0, turned: Boolean = false) {
+    private fun show(shape: Shape?, ms: Long, x0: Float = 600f, y0: Float = 400f, x1: Float = x0, y1: Float = y0, turned: Boolean = false, gap: Float = 0f) {
         val n = (ms / step).toInt().coerceAtLeast(1)
         for (i in 0 until n) {
             val k = if (n == 1) 1f else i / (n - 1f)
-            engine.frame(t, shape?.let { FakeHand.make(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, size, it, turned) })
+            engine.frame(t, shape?.let { FakeHand.make(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, size, it, turned, gap) })
             t += step
         }
     }
@@ -206,6 +206,37 @@ class GestureEngineTest {
         show(Shape.POINT, 400, x0 = 600f, x1 = 600f + 1.5f * size)
         show(Shape.POINT, 1500, x0 = 600f + 1.5f * size)
         assertTrue(out.clicks.isEmpty())
+    }
+
+    @Test fun twoQuickPinchesThatBarelyLetGoOpenTheMenu() {
+        wake()
+        show(Shape.PINCH, 150)
+        show(Shape.PINCH, 120, gap = 0.3f)     // the fingers part three centimetres: not far enough to count as letting go
+        assertTrue("still one pinch as far as the shape goes", out.pressed)
+        show(Shape.PINCH, 150)
+        assertTrue(out.menuOpen)
+        show(Shape.POINT, 1200)
+        assertTrue(out.clicks.isEmpty()); assertTrue(out.keys.isEmpty())
+    }
+
+    @Test fun oneWrongReadingInAHeldPinchIsNotASecondPinch() {
+        wake()
+        show(Shape.PINCH, 200)
+        show(Shape.PINCH, step, gap = 0.3f)    // one picture
+        show(Shape.PINCH, 200)
+        show(Shape.POINT, 900)
+        assertFalse(out.menuOpen)
+        assertEquals(1, out.clicks.size)
+    }
+
+    @Test fun aPinchThatLoosensSlowlyIsStillOneClick() {
+        wake()
+        show(Shape.PINCH, 300)
+        show(Shape.PINCH, 300, gap = 0.2f)
+        show(Shape.PINCH, 200, gap = 0.3f)
+        show(Shape.POINT, 900)
+        assertFalse(out.menuOpen)
+        assertEquals(1, out.clicks.size)
     }
 
     @Test fun aLongHeldPinchIsStillOneClick() {
@@ -442,6 +473,21 @@ class GestureEngineTest {
         assertEquals("Locked", out.said.last())
         show(Shape.PINCH, 600); show(Shape.OPEN, 3000)
         assertTrue(out.clicks.isEmpty() && out.keys.isEmpty())
+    }
+
+    @Test fun aFistWithOneFingerReadHalfCurledStillLocks() {
+        assertEquals(Pose.FIST, Poses.read(FakeHand.make(500f, 500f, 60f, Shape.SLACK_FIST), false).pose)
+        wake()
+        show(Shape.SLACK_FIST, 1300)
+        assertEquals(Mode.LOCKED, engine.mode)
+    }
+
+    @Test fun aFistReadWronglyForAMomentDoesNotStartTheHoldAgain() {
+        wake()
+        show(Shape.FIST, 500)
+        show(Shape.POINT, 150)                 // a few bad pictures
+        show(Shape.FIST, 600)
+        assertEquals(Mode.LOCKED, engine.mode)
     }
 
     @Test fun fistLocksFromAsleepToo() {

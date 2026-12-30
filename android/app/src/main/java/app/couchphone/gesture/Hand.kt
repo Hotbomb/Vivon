@@ -77,6 +77,7 @@ object Poses {
     const val STRAIGHT = 0.88f      // a finger at least this straight is "up"
     const val NOT_STRAIGHT = 0.82f  // the other fingers must be below this for a pointing hand
     const val CURLED = 0.70f        // a finger below this is curled into the palm
+    const val FIST_LOOSE = 0.80f    // in a fist one finger may be read as only half curled: this far, no further
     const val PINCH_INDEX = 0.55f   // the index finger bends for a pinch, but not this far: below it is a fist
     const val PINCH_ON_2D = 0.32f   // fingertips this close (in palm lengths) start a pinch...
     const val PINCH_ON_3D = 0.45f   // ...when the hand model agrees
@@ -108,8 +109,11 @@ object Poses {
         val canPinch = f[0] >= PINCH_INDEX
         val pinched = canPinch && if (wasPinched) (p2 < on2 * PINCH_OFF_2D / PINCH_ON_2D && p3 < on3 * PINCH_OFF_3D / PINCH_ON_3D) else (p2 < on2 && p3 < on3)
 
+        // A fist seen from the front hides the fingertips, and one of them is often read as less curled than it is.
+        val rest = (1..3).count { f[it] < CURLED }
+        val fist = !canPinch && (curled == 4 || (rest >= 2 && f[1] < FIST_LOOSE && f[2] < FIST_LOOSE && f[3] < FIST_LOOSE))
         val pose = when {
-            curled == 4 && !canPinch -> Pose.FIST
+            fist -> Pose.FIST
             pinched -> Pose.PINCH
             up == 4 -> Pose.OPEN
             f[0] >= STRAIGHT && f[1] < NOT_STRAIGHT && f[2] < NOT_STRAIGHT && f[3] < NOT_STRAIGHT -> Pose.POINT

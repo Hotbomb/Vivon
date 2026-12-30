@@ -121,11 +121,15 @@ class GestureEngine(private val out: GestureOut) {
     private var missT = -100_000L; private var miss2 = 0f; private var miss3 = 0f
     private var vSmooth = 0f; private var slowSince = 0L
     private var lastTouchEnd = -100_000L
+    // the second of two quick pinches, made without really letting go of the first
+    private var reLo2 = 9f; private var reLo3 = 9f; private var reHi2 = 0f
+    private var reOpen = false; private var reOpenT = 0L
 
     // holds (open hand: pause, fist: lock)
     private var holdPose = Pose.OTHER
     private var holdStart = 0L
     private var holdX = 0f; private var holdY = 0f
+    private var holdSeenT = 0L
     private var mustRelease = false    // a hold fired: the hand must let go before the next one
     private var holdBlockUntil = 0L
 
@@ -299,6 +303,7 @@ class GestureEngine(private val out: GestureOut) {
             val armed = (t - lastPointT <= ARM_MS || t - lastTouchEnd <= ARM_MS) && t - lastApartT <= APART_MS
             if (stable == Pose.PINCH && armed) {
                 touching = true; dragging = false; pinchAx = bx; pinchAy = by; pinchT = t
+                reOpen = false; reLo2 = r.pinch2; reLo3 = r.pinch3
                 dwellT = t; dwellDone = true
                 // Closing the fingers pulls the fingertip down: press where it pointed a moment before.
                 // (In the menu: back to where it was just before they began to close. The entries are big.)
@@ -328,8 +333,32 @@ class GestureEngine(private val out: GestureOut) {
             // A pinch stays a clean press until the hand has really moved: then it scrolls.
             val mx = bx - pinchAx; val my = by - pinchAy
             if (sqrt(mx * mx + my * my) > DRAG_START * sRef) { dragging = true; pendOn = false }
+            else if (pendOn) again(t, r)
         } else if (hx != 0f || hy != 0f) {
             out.scroll(px, py, hx, hy)
+        }
+    }
+
+    /**
+     * Two quick pinches, like a double click, rarely open the fingers far enough in between to
+     * count as letting go: the camera sees one long pinch. So while the first pinch is held this
+     * watches the gap between thumb and fingertip itself: closed, clearly wider, closed again is
+     * the second pinch. Both ways of measuring must agree it widened, and for longer than one
+     * picture, so a single wrong reading is not a second pinch.
+     */
+    private fun again(t: Long, r: Reading) {
+        val rise2 = AGAIN_RISE_2D * tune.on2 / Poses.PINCH_ON_2D
+        val rise3 = AGAIN_RISE_3D * tune.on3 / Poses.PINCH_ON_3D
+        if (!reOpen) {
+            if (r.pinch2 < reLo2) reLo2 = r.pinch2
+            if (r.pinch3 < reLo3) reLo3 = r.pinch3
+            if (r.pinch2 > reLo2 + rise2 && r.pinch3 > reLo3 + rise3) { reOpen = true; reOpenT = t; reHi2 = r.pinch2 }
+            return
+        }
+        if (r.pinch2 > reHi2) reHi2 = r.pinch2
+        if (r.pinch2 < tune.on2 && r.pinch3 < tune.on3 && r.pinch2 < reHi2 - 0.6f * rise2) {
+            reOpen = false; reLo2 = r.pinch2; reLo3 = r.pinch3
+            if (t - reOpenT >= AGAIN_MIN_MS) { pendOn = false; openMenu(t, pendX, pendY) }
         }
     }
 
@@ -342,7 +371,8 @@ class GestureEngine(private val out: GestureOut) {
         val closing = touching || r?.pinched == true
         if (t - lastHandT > LOST_MS || (!closing && ddx * ddx + ddy * ddy > room * room)) { pendOn = false; return }
         // Fingers closing again right at the end: that is the second pinch arriving. Give it a moment.
-        if (t - pendT >= PINCH_FILL_MS && lastTouchEnd > pendT && r?.pinched == true && t - pendT < PINCH_FILL_MS + PINCH_LATE_MS) return
+        val coming = (lastTouchEnd > pendT && r?.pinched == true) || (touching && reOpen)
+        if (t - pendT >= PINCH_FILL_MS && coming && t - pendT < PINCH_FILL_MS + PINCH_LATE_MS) return
         if (t - pendT >= PINCH_FILL_MS) { pendOn = false; dwellT = t; dwellDone = true; out.click(pendX, pendY); out.say("Click") }
     }
 
@@ -515,6 +545,8 @@ class GestureEngine(private val out: GestureOut) {
             else -> Pose.OTHER
         }
         if (pose == Pose.OTHER) {
+            // The shape read wrongly for a moment in the middle of a hold: the hold carries on.
+            if (hand != null && holdPose != Pose.OTHER && !mustRelease && t - holdSeenT <= HOLD_FLICKER_MS) return holdPose
             // A blink of the camera does not restart a hold; really letting go does.
             if (hand != null || t - lastHandT > LOST_MS) { holdPose = Pose.OTHER; mustRelease = false }
             return if (mustRelease) Pose.OTHER else holdPose
@@ -524,6 +556,7 @@ class GestureEngine(private val out: GestureOut) {
         val room = (if (pose == Pose.FIST) 0.6f else 0.3f) * sRef
         if (pose != holdPose) { holdPose = pose; holdStart = t; holdX = hand.cx; holdY = hand.cy }
         else if (abs(hand.cx - holdX) > room || abs(hand.cy - holdY) > room) { holdStart = t; holdX = hand.cx; holdY = hand.cy }
+        holdSeenT = t
         val need = if (pose == Pose.FIST) FIST_MS else PALM_MS
         if (t - holdStart >= need) {
             mustRelease = true; holdBlockUntil = t + HOLD_AGAIN_MS
@@ -582,6 +615,9 @@ class GestureEngine(private val out: GestureOut) {
         const val REST_AFTER_MS = 180L    // ...for this long, and the pointer rests
         const val PINCH_FILL_MS = 600L    // one pinch presses after this long; a second pinch inside it opens the menu instead
         const val PINCH_LATE_MS = 250L    // a second pinch already closing when that time is up still counts
+        const val AGAIN_RISE_2D = 0.13f   // a held pinch that widens this much (palm lengths) and closes again is a second pinch...
+        const val AGAIN_RISE_3D = 0.10f   // ...when the hand model agrees it widened
+        const val AGAIN_MIN_MS = 80L      // and it stayed wider for this long: more than one picture
         /** The ring menu's entries, clockwise from the top: the remote keys they send. */
         val MENU = arrayOf("home", "volume_up", "play_pause", "mute", "back", "volume_down")
         val MENU_WORDS = arrayOf("Home", "Volume up", "Play / Pause", "Mute", "Back", "Volume down")
@@ -618,5 +654,6 @@ class GestureEngine(private val out: GestureOut) {
         const val HOLD_SHOW_MS = 250L
         const val PALM_SHOW_MS = 600L     // an open hand is often just passing: say nothing for longer
         const val HOLD_AGAIN_MS = 1500L
+        const val HOLD_FLICKER_MS = 350L  // a held shape may read wrongly for this long without starting over
     }
 }

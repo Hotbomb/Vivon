@@ -281,8 +281,12 @@ class HandCamera(private val ctx: Context, private val engine: GestureEngine) {
 
     companion object {
         private const val TAG = "couchphone.camera"
-        /** The hand model's picture is never bigger than this on its long side. */
-        private const val MAX_SIDE = 256f
+        /**
+         * The hand model's picture is never bigger than this on its long side. The model reads the
+         * fingers from a 224-pixel cut-out of the hand, which is about half of this picture: any
+         * smaller and a near hand is blurred before the model sees it, and fingertips are a few pixels.
+         */
+        private const val MAX_SIDE = 384f
         private val BONES = arrayOf(
             intArrayOf(0, 1), intArrayOf(1, 2), intArrayOf(2, 3), intArrayOf(3, 4),
             intArrayOf(0, 5), intArrayOf(5, 6), intArrayOf(6, 7), intArrayOf(7, 8),
